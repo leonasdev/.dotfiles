@@ -19,6 +19,11 @@ if _G.IS_WSL and vim.fn.executable("/mnt/c/Windows/System32/win32yank.exe") == 1
     copy = { "/mnt/c/Windows/System32/win32yank.exe", "-i", "--crlf" },
     paste = { "/mnt/c/Windows/System32/win32yank.exe", "-o", "--lf" },
   }
+elseif _G.IS_WINDOWS and vim.fn.executable("win32yank.exe") == 1 then -- bundled with the Windows release of nvim
+  native = {
+    copy = { "win32yank.exe", "-i", "--crlf" },
+    paste = { "win32yank.exe", "-o", "--lf" },
+  }
 elseif vim.fn.has("mac") == 1 then
   native = { copy = { "pbcopy" }, paste = { "pbpaste" } }
 end

@@ -75,12 +75,11 @@ function pre_check() {
 }
 
 function post_install() {
-  echo -e "${BOLD}${BLUE}Removing install.sh...${NC}"
-  rm install.sh
-  echo -e "${BOLD}${GREEN}Done${NC}"
-
-  echo -e "${BOLD}${BLUE}Removing README.md...${NC}"
-  rm README.md
+  # Hide the paths listed in ~/.config/dotfiles/hidden (README.md, install
+  # scripts, other OSes' folders) from ~. They stay in the repo;
+  # `git dotfiles-show` brings them back, `git dotfiles-hide` hides them again.
+  echo -e "${BOLD}${BLUE}Hiding repo-only files from ~...${NC}"
+  git dotfiles-hide
   echo -e "${BOLD}${GREEN}Done${NC}"
 }
 
@@ -109,6 +108,8 @@ function clone_and_checkout_repo() {
     exit 1
   else
     git config --global alias.dotfiles '!git --git-dir=$HOME/.dotfiles --work-tree=$HOME'
+    git config --global alias.dotfiles-show '!git dotfiles sparse-checkout disable'
+    git config --global alias.dotfiles-hide '!sh "$HOME/.config/dotfiles/apply-hidden.sh"'
     git dotfiles config --local status.showUntrackedFiles no
     git dotfiles checkout -f
   fi

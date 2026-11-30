@@ -1,0 +1,12 @@
+# Paths kept out of ~ (they stay in the repo and sync as usual).
+#
+# One path per line, optionally followed by the OSes it belongs to (linux macos windows):
+#   no OS listed  = hidden on every machine
+#   not listed    = shown on every machine (forgetting a line is harmless)
+#
+# Apply changes with `git dotfiles-hide`; `git dotfiles-show` shows everything temporarily.
+
+/README.md
+/install.sh
+/install.ps1
+/Library/        macos windows
