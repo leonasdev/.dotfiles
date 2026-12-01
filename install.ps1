@@ -126,6 +126,7 @@
 
     Step 'Installing packages'
     Install-Winget Git.Git
+    Install-Winget GoLang.Go
     Install-NvimNightly
     if (Test-WingetInstalled Neovim.Neovim) {
         Write-Warning 'The stable Neovim (Neovim.Neovim) is installed too and comes first on PATH; remove it with `winget uninstall Neovim.Neovim` so the nightly one is used.'
