@@ -130,7 +130,6 @@
     if (Test-WingetInstalled Neovim.Neovim) {
         Write-Warning 'The stable Neovim (Neovim.Neovim) is installed too and comes first on PATH; remove it with `winget uninstall Neovim.Neovim` so the nightly one is used.'
     }
-    Install-Winget Rime.Weasel
     # nvim-treesitter (main branch) compiles parsers locally: it needs
     # tree-sitter-cli >= 0.26.1 (not from npm) and a C compiler. tar/curl ship with Windows.
     Install-Winget tree-sitter.tree-sitter-cli
@@ -185,23 +184,30 @@
     [Environment]::SetEnvironmentVariable('XDG_CONFIG_HOME', "$HOME\.config", 'User')
 
     # 4. Weasel reads the shared Rime config in ~/Library/Rime ----------------
-    Step 'Linking %APPDATA%\Rime -> ~/Library/Rime'
-    $rime = "$env:APPDATA\Rime"
-    $item = Get-Item $rime -Force -ErrorAction SilentlyContinue
-    if ($item -and $item.LinkType) {
-        Info "already a $($item.LinkType) -> $($item.Target)"
-    } else {
-        if ($item) {
-            $backupName = "Rime.bak-$(Get-Date -Format yyyyMMddHHmmss)"
-            Rename-Item $rime $backupName
-            Info "moved the existing folder to $env:APPDATA\$backupName"
+    # Weasel itself is not installed here; this only links its config folder
+    # when it is already installed. Run the script again after installing it.
+    $weasel = Test-WingetInstalled Rime.Weasel
+    if ($weasel) {
+        Step 'Linking %APPDATA%\Rime -> ~/Library/Rime'
+        $rime = "$env:APPDATA\Rime"
+        $item = Get-Item $rime -Force -ErrorAction SilentlyContinue
+        if ($item -and $item.LinkType) {
+            Info "already a $($item.LinkType) -> $($item.Target)"
+        } else {
+            if ($item) {
+                $backupName = "Rime.bak-$(Get-Date -Format yyyyMMddHHmmss)"
+                Rename-Item $rime $backupName
+                Info "moved the existing folder to $env:APPDATA\$backupName"
+            }
+            # A junction needs neither admin rights nor Developer Mode.
+            New-Item -ItemType Junction -Path $rime -Target "$HOME\Library\Rime" | Out-Null
         }
-        # A junction needs neither admin rights nor Developer Mode.
-        New-Item -ItemType Junction -Path $rime -Target "$HOME\Library\Rime" | Out-Null
     }
 
     Step 'Done'
-    Info 'Reopen the terminal so XDG_CONFIG_HOME takes effect.'
-    Info 'Weasel: if the first-run schema / style dialog appears, close it without saving,'
-    Info 'then run "Redeploy". Check with `git dotfiles status` that Library/Rime is untouched.'
+    Info 'Reopen the terminal so PATH and XDG_CONFIG_HOME take effect.'
+    if ($weasel) {
+        Info 'Weasel: if the first-run schema / style dialog appears, close it without saving,'
+        Info 'then run "Redeploy". Check with `git dotfiles status` that Library/Rime is untouched.'
+    }
 }
