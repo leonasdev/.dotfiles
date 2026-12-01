@@ -40,15 +40,14 @@
     "typescript-lsp@claude-plugins-official": false,
     "frontend-design@claude-plugins-official": false,
     "skill-creator@claude-plugins-official": false,
-    "mattpocock-skills@claude-plugins-official": true,
     "rust-analyzer-lsp@claude-plugins-official": false,
     "copy-buttons@copy-buttons": true
   },
   "extraKnownMarketplaces": {
     "copy-buttons": {
       "source": {
-        "source": "directory",
-        "path": "/home/os-leon.zhuang/.claude/mods/copy-buttons"
+        "source": "github",
+        "repo": "leonasdev/copy-buttons"
       }
     }
   },
@@ -58,7 +57,8 @@
     "copy-buttons@copy-buttons": {
       "options": {
         "icon": "nerd-font",
-        "copiedNotice": "above-button"
+        "replyFormat": "markdown",
+        "blockButtons": "hover"
       }
     }
   },
@@ -71,8 +71,5 @@
   "autoScrollEnabled": true,
   "remoteControlAtStartup": false,
   "inputNeededNotifEnabled": false,
-  "agentPushNotifEnabled": false,
-  "skillOverrides": {
-    "reviewing-ai-generated-code": "off"
-  }
+  "agentPushNotifEnabled": false
 }
