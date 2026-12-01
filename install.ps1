@@ -54,6 +54,37 @@
         Assert-Ok "winget install $id"
     }
 
+    function Add-UserPath($dir) {
+        $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
+        $entries = if ($userPath) { $userPath -split ';' } else { @() }
+        if ($entries -notcontains $dir) {
+            [Environment]::SetEnvironmentVariable('Path', (@($entries | Where-Object { $_ }) + $dir) -join ';', 'User')
+        }
+    }
+
+    # winget's Neovim.Neovim.Nightly pins a hash for a file that is rebuilt every
+    # night, so it usually fails with "Installer hash does not match". Take the
+    # nightly zip from GitHub instead, the same way the Linux installer does.
+    function Install-NvimNightly {
+        $dir = Join-Path $HOME '.local\opt\nvim'
+        if ((Test-Path -LiteralPath (Join-Path $dir 'bin\nvim.exe')) -and -not $Upgrade) {
+            Info 'nvim (nightly) already installed'
+            return
+        }
+        Info 'nvim (nightly)'
+        $asset = if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { 'nvim-win-arm64' } else { 'nvim-win64' }
+        $zip = Join-Path $env:TEMP "$asset.zip"
+        $unpacked = Join-Path $env:TEMP "nvim-nightly-$(Get-Random)"
+        $ProgressPreference = 'SilentlyContinue' # the progress bar makes 5.1 downloads crawl
+        Invoke-WebRequest -UseBasicParsing "https://github.com/neovim/neovim/releases/download/nightly/$asset.zip" -OutFile $zip
+        Expand-Archive -LiteralPath $zip -DestinationPath $unpacked
+        if (Test-Path -LiteralPath $dir) { Remove-Item -LiteralPath $dir -Recurse -Force }
+        New-Item -ItemType Directory -Force (Split-Path $dir) | Out-Null
+        Move-Item -LiteralPath (Join-Path $unpacked $asset) $dir
+        Remove-Item -LiteralPath $zip, $unpacked -Recurse -Force
+        Add-UserPath (Join-Path $dir 'bin')
+    }
+
     function Update-SessionPath {
         $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' +
             [Environment]::GetEnvironmentVariable('Path', 'User')
@@ -95,9 +126,9 @@
 
     Step 'Installing packages'
     Install-Winget Git.Git
-    Install-Winget Neovim.Neovim.Nightly
+    Install-NvimNightly
     if (Test-WingetInstalled Neovim.Neovim) {
-        Write-Warning 'The stable Neovim (Neovim.Neovim) is installed too; remove it with `winget uninstall Neovim.Neovim` so the nightly one is used.'
+        Write-Warning 'The stable Neovim (Neovim.Neovim) is installed too and comes first on PATH; remove it with `winget uninstall Neovim.Neovim` so the nightly one is used.'
     }
     Install-Winget Rime.Weasel
     # nvim-treesitter (main branch) compiles parsers locally: it needs
