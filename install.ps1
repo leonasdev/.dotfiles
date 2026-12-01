@@ -85,6 +85,35 @@
         Add-UserPath (Join-Path $dir 'bin')
     }
 
+    # Go's MSI installs per machine and needs admin rights, which company
+    # machines may not grant. The official zip unpacked into ~\.local\go does
+    # not, and matches the Linux installer.
+    function Install-Go {
+        $root = Join-Path $HOME '.local\go'
+        $goExe = Join-Path $root 'bin\go.exe'
+        $installed = Test-Path -LiteralPath $goExe
+        if ($installed -and -not $Upgrade) { Info 'go already installed'; return }
+        $version = ((Invoke-WebRequest -UseBasicParsing 'https://go.dev/VERSION?m=text').Content -split "`n")[0].Trim()
+        if ($installed -and ((& $goExe env GOVERSION) -eq $version)) { Info "$version already installed"; return }
+        Info $version
+        $arch = if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { 'arm64' } else { 'amd64' }
+        $zip = Join-Path $env:TEMP "$version.windows-$arch.zip"
+        $unpacked = Join-Path $env:TEMP "go-$(Get-Random)"
+        $ProgressPreference = 'SilentlyContinue' # the progress bar makes 5.1 downloads crawl
+        Invoke-WebRequest -UseBasicParsing "https://go.dev/dl/$version.windows-$arch.zip" -OutFile $zip
+        # Windows' built-in tar.exe reads zip files and is far faster than
+        # Expand-Archive on the thousands of small files in Go's archive.
+        New-Item -ItemType Directory -Force $unpacked | Out-Null
+        tar -xf $zip -C $unpacked
+        Assert-Ok 'unpacking Go'
+        if (Test-Path -LiteralPath $root) { Remove-Item -LiteralPath $root -Recurse -Force }
+        New-Item -ItemType Directory -Force (Split-Path $root) | Out-Null
+        Move-Item -LiteralPath (Join-Path $unpacked 'go') $root
+        Remove-Item -LiteralPath $zip, $unpacked -Recurse -Force
+        Add-UserPath (Join-Path $root 'bin')
+        Add-UserPath (Join-Path $HOME 'go\bin') # where `go install` puts binaries
+    }
+
     function Update-SessionPath {
         $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' +
             [Environment]::GetEnvironmentVariable('Path', 'User')
@@ -126,7 +155,10 @@
 
     Step 'Installing packages'
     Install-Winget Git.Git
-    Install-Winget GoLang.Go
+    Install-Go
+    if (Test-WingetInstalled GoLang.Go) {
+        Write-Warning 'Go from winget (GoLang.Go) is installed too and comes first on PATH; remove it with `winget uninstall GoLang.Go` so ~\.local\go is used.'
+    }
     Install-NvimNightly
     if (Test-WingetInstalled Neovim.Neovim) {
         Write-Warning 'The stable Neovim (Neovim.Neovim) is installed too and comes first on PATH; remove it with `winget uninstall Neovim.Neovim` so the nightly one is used.'
