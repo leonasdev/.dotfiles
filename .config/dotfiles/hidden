@@ -1,8 +1,11 @@
 # Paths kept out of ~ (they stay in the repo and sync as usual).
 #
-# One path per line, optionally followed by the OSes it belongs to (linux macos windows):
-#   no OS listed  = hidden on every machine
-#   not listed    = shown on every machine (forgetting a line is harmless)
+# One path per line, optionally followed by tags; the path is shown only on
+# machines that have at least one of them.
+#   OS tags:      linux macos windows (detected automatically)
+#   custom tags:  set per machine, e.g. `git dotfiles config dotfiles.tags work`
+#   no tag        = hidden on every machine
+#   not listed    = shown on every machine
 #
 # Apply changes with `git dotfiles-hide`; `git dotfiles-show` shows everything temporarily.
 
@@ -10,3 +13,6 @@
 /install.sh
 /install.ps1
 /Library/        macos windows
+
+# Work machines only
+/.claude/skills/jira-progress/  work
