@@ -33,8 +33,11 @@
         if ($LASTEXITCODE -ne 0) { throw "$what failed (exit code $LASTEXITCODE)" }
     }
 
+    # Every package here comes from the community `winget` source. Naming it
+    # also keeps winget away from the `msstore` source, which fails behind
+    # TLS-inspecting company proxies (0x8a15005e: certificate did not match).
     function Test-WingetInstalled($id) {
-        winget list --id $id --exact --accept-source-agreements | Out-Null
+        winget list --id $id --exact --source winget --accept-source-agreements | Out-Null
         return $LASTEXITCODE -eq 0
     }
 
@@ -43,11 +46,11 @@
             if (-not $Upgrade) { Info "$id already installed"; return }
             Info "$id (upgrade)"
             # Exits non-zero when there is nothing to upgrade, so not checked.
-            winget upgrade --id $id --exact --accept-source-agreements --accept-package-agreements
+            winget upgrade --id $id --exact --source winget --accept-source-agreements --accept-package-agreements
             return
         }
         Info $id
-        winget install --id $id --exact --accept-source-agreements --accept-package-agreements @installArgs
+        winget install --id $id --exact --source winget --accept-source-agreements --accept-package-agreements @installArgs
         Assert-Ok "winget install $id"
     }
 
