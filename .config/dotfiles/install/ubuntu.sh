@@ -39,20 +39,23 @@ install_packages() {
 apt_install() { sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "$@"; }
 
 install_apt_packages() {
-  local ppa missing=() pkg
+  local ppa missing=() pkg added_ppa=0
   for ppa in "${APT_PPAS[@]}"; do
     if ! grep -rqs "${ppa#ppa:}" /etc/apt/sources.list /etc/apt/sources.list.d/; then
       info "adding $ppa"
       has add-apt-repository || { sudo apt-get update -qq && apt_install software-properties-common; }
       sudo add-apt-repository -y "$ppa" >/dev/null
+      added_ppa=1
     fi
   done
 
   for pkg in "${APT_PACKAGES[@]}"; do
     dpkg -s "$pkg" >/dev/null 2>&1 || missing+=("$pkg")
   done
-  if [ "$UPGRADE" = 1 ]; then
-    info "apt packages (upgrade)"
+  # A newly added PPA only matters if its packages get upgraded: fish may
+  # already be installed from Ubuntu's own, older repo.
+  if [ "$UPGRADE" = 1 ] || [ "$added_ppa" = 1 ]; then
+    info "apt packages (install and upgrade)"
     sudo apt-get update -qq
     apt_install "${APT_PACKAGES[@]}"
   elif [ "${#missing[@]}" -gt 0 ]; then

@@ -30,10 +30,10 @@ The terminal needs a [Nerd Font](https://github.com/ryanoasis/nerd-fonts) (>= 3.
 
 ## 📦Installation
 ### Ubuntu / macOS
-```bash
-bash <(curl -fsSL https://raw.githubusercontent.com/leonasdev/.dotfiles/master/install.sh)
+```sh
+curl -fsSL https://raw.githubusercontent.com/leonasdev/.dotfiles/master/install.sh | bash
 ```
-From fish: `bash (curl -fsSL https://raw.githubusercontent.com/leonasdev/.dotfiles/master/install.sh | psub)`
+Works from bash, zsh and fish. To pass options: `... | bash -s -- --upgrade`.
 
 The script can be run again at any time. It:
 - clones this repo as a bare repo into `~/.dotfiles` and checks it out into `~`; existing files that differ are moved to `~/.dotfiles-backup/`
@@ -65,7 +65,6 @@ irm https://raw.githubusercontent.com/leonasdev/.dotfiles/master/install.ps1 | i
   - Considering make a own colorscheme (with semantic token highlighting supported)
 - [ ] A better way to manage my dotfiles, instead of using `git bare repository`
   - GNU stow?
-- [x] Add my kitty config
 
 ## Acknowledge
 - **Config inspiration [@Takuya Matsuyama](https://github.com/craftzdog)**

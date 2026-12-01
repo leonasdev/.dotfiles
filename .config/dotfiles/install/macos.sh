@@ -29,6 +29,9 @@ install_homebrew() {
   brew=$(find_brew)
   if [ -z "$brew" ]; then
     info "Homebrew"
+    # NONINTERACTIVE makes the Homebrew installer abort instead of asking for
+    # a password, so get sudo credentials cached first.
+    sudo -v
     NONINTERACTIVE=1 /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
     brew=$(find_brew)
     [ -n "$brew" ] || die "Homebrew installation failed"

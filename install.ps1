@@ -1,92 +1,173 @@
-# leonasdev's dotfiles: Windows setup.
-# Run once per new machine; safe to run again.
+# leonasdev's dotfiles: Windows setup. Safe to run again.
 #
 #   irm https://raw.githubusercontent.com/leonasdev/.dotfiles/master/install.ps1 | iex
 #
-# or, once the repo is checked out:
+# or, from a checkout:
 #   powershell -ExecutionPolicy Bypass -File $HOME\install.ps1
+#
+# Environment:
+#   DOTFILES_REPO     repo to clone (default: https://github.com/leonasdev/.dotfiles.git)
+#   DOTFILES_BRANCH   branch to check out (default: master)
+#   DOTFILES_GIT_DIR  where to clone the bare repo on first run (default: ~\.dotfiles)
+#   DOTFILES_UPGRADE  set to 1 to also upgrade packages that are already installed
+#
+# Written for Windows PowerShell 5.1. Everything runs inside a script block so
+# that `irm | iex` leaves no variables, functions or preferences behind in the
+# caller's session.
 
-$ErrorActionPreference = 'Stop'
+& {
+    $ErrorActionPreference = 'Stop'
 
-$GitDir = "$HOME\.dotfiles"
-$Repo   = if ($env:DOTFILES_REPO) { $env:DOTFILES_REPO } else { 'https://github.com/leonasdev/.dotfiles.git' }
-$Branch = if ($env:DOTFILES_BRANCH) { $env:DOTFILES_BRANCH } else { 'master' }
+    $Repo = if ($env:DOTFILES_REPO) { $env:DOTFILES_REPO } else { 'https://github.com/leonasdev/.dotfiles.git' }
+    $Branch = if ($env:DOTFILES_BRANCH) { $env:DOTFILES_BRANCH } else { 'master' }
+    $Upgrade = $env:DOTFILES_UPGRADE -eq '1'
 
-function Step($msg) { Write-Host "==> $msg" -ForegroundColor Blue }
-function Has($cmd) { [bool](Get-Command $cmd -ErrorAction SilentlyContinue) }
+    function Step($msg) { Write-Host "`n==> $msg" -ForegroundColor Blue }
+    function Info($msg) { Write-Host "    $msg" }
+    function Has($cmd) { [bool](Get-Command $cmd -ErrorAction SilentlyContinue) }
 
-function WingetInstall($id) {
-    winget list --id $id --exact --accept-source-agreements *> $null
-    if ($LASTEXITCODE -eq 0) { Write-Host "    $id already installed"; return }
-    winget install --id $id --exact --accept-source-agreements --accept-package-agreements @args
-}
-
-# 0. Packages ------------------------------------------------------------------
-if (-not (Has winget)) { throw 'winget not found; install "App Installer" from the Microsoft Store first.' }
-
-Step 'Installing packages'
-WingetInstall Git.Git
-WingetInstall Neovim.Neovim
-WingetInstall JanDeDobbeleer.OhMyPosh
-WingetInstall Rime.Weasel
-# nvim-treesitter (main branch) compiles parsers locally:
-# tree-sitter-cli >= 0.26.1 (not from npm) plus a C compiler on PATH. tar/curl ship with Windows.
-WingetInstall tree-sitter.tree-sitter-cli
-# MSVC is the compiler the cc crate finds on Windows without extra setup. Large download.
-WingetInstall Microsoft.VisualStudio.2022.BuildTools --override '--wait --quiet --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended'
-
-# Make tools installed above visible to this session.
-$env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')
-
-# 1. Dotfiles repo -------------------------------------------------------------
-Step 'Setting up the dotfiles bare repo'
-git config --global alias.dotfiles '!git --git-dir=$HOME/.dotfiles --work-tree=$HOME'
-git config --global alias.dotfiles-show '!git dotfiles sparse-checkout disable'
-git config --global alias.dotfiles-hide '!sh "$HOME/.config/dotfiles/apply-hidden.sh"'
-
-if (-not (Test-Path $GitDir)) {
-    New-Item -ItemType Directory -Force (Split-Path $GitDir) | Out-Null
-    git clone --bare $Repo $GitDir
-    git dotfiles config status.showUntrackedFiles no
-    git dotfiles config core.autocrlf false
-    # Fresh machine: nothing of ours in $HOME yet, so overwrite whatever is there.
-    git dotfiles checkout -f $Branch
-} else {
-    git dotfiles config status.showUntrackedFiles no
-    git dotfiles config core.autocrlf false
-    Write-Host "    $GitDir exists, skipping clone"
-}
-
-# Hide the paths listed in ~/.config/dotfiles/hidden (README.md, install scripts,
-# other OSes' folders) from ~. They stay in the repo;
-# `git dotfiles-show` brings them back, `git dotfiles-hide` hides them again.
-Step 'Hiding repo-only files from ~'
-git dotfiles-hide
-
-# 2. nvim reads ~/.config/nvim -------------------------------------------------
-Step 'Setting XDG_CONFIG_HOME'
-[Environment]::SetEnvironmentVariable('XDG_CONFIG_HOME', "$HOME\.config", 'User')
-$env:XDG_CONFIG_HOME = "$HOME\.config"
-
-# 3. Weasel reads the shared Rime config in ~/Library/Rime ---------------------
-Step 'Linking %APPDATA%\Rime -> ~/Library/Rime'
-$rime   = "$env:APPDATA\Rime"
-$target = "$HOME\Library\Rime"
-$item   = Get-Item $rime -Force -ErrorAction SilentlyContinue
-if ($item -and $item.LinkType) {
-    Write-Host "    already a $($item.LinkType) -> $($item.Target)"
-} else {
-    if ($item) {
-        $backup = "Rime.bak-$(Get-Date -Format yyyyMMddHHmmss)"
-        Rename-Item $rime $backup
-        Write-Host "    moved existing folder to $env:APPDATA\$backup"
+    # PowerShell 5.1 does not stop when a native command fails, so check by hand.
+    # (Native stderr is never redirected in this script: under 'Stop', 5.1 turns
+    # redirected stderr lines into terminating errors.)
+    function Assert-Ok($what) {
+        if ($LASTEXITCODE -ne 0) { throw "$what failed (exit code $LASTEXITCODE)" }
     }
-    # A junction needs neither admin rights nor Developer Mode.
-    New-Item -ItemType Junction -Path $rime -Target $target | Out-Null
-}
 
-Write-Host ''
-Write-Host 'Done.' -ForegroundColor Green
-Write-Host '- Reopen the terminal so XDG_CONFIG_HOME takes effect.'
-Write-Host '- Weasel: if the first-run schema / style dialog appears, close it without saving,'
-Write-Host '  then run "Redeploy". Check with `git dotfiles status` that Library/Rime is untouched.'
+    function Test-WingetInstalled($id) {
+        winget list --id $id --exact --accept-source-agreements | Out-Null
+        return $LASTEXITCODE -eq 0
+    }
+
+    function Install-Winget($id, [string[]]$installArgs = @()) {
+        if (Test-WingetInstalled $id) {
+            if (-not $Upgrade) { Info "$id already installed"; return }
+            Info "$id (upgrade)"
+            # Exits non-zero when there is nothing to upgrade, so not checked.
+            winget upgrade --id $id --exact --accept-source-agreements --accept-package-agreements
+            return
+        }
+        Info $id
+        winget install --id $id --exact --accept-source-agreements --accept-package-agreements @installArgs
+        Assert-Ok "winget install $id"
+    }
+
+    function Update-SessionPath {
+        $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' +
+            [Environment]::GetEnvironmentVariable('Path', 'User')
+    }
+
+    # The repo the `git dotfiles` alias already points to, or $null.
+    function Get-ExistingRepo {
+        $alias = git config --global --get alias.dotfiles
+        if ($LASTEXITCODE -ne 0 -or $alias -notmatch '--git-dir=(\S+)') { return $null }
+        $dir = $Matches[1].Replace('$HOME', $HOME)
+        if (Test-Path -LiteralPath $dir) { return (Resolve-Path -LiteralPath $dir).Path }
+        return $null
+    }
+
+    # Check out the repo into $HOME, first moving aside any existing file that
+    # differs from the repo's version.
+    function Invoke-CheckoutWithBackup($gitDir) {
+        $backup = Join-Path $HOME ".dotfiles-backup\$(Get-Date -Format yyyyMMdd-HHmmss)"
+        $moved = 0
+        foreach ($path in (git dotfiles ls-tree -r --name-only HEAD)) {
+            $local = Join-Path $HOME $path
+            if (-not (Test-Path -LiteralPath $local)) { continue }
+            if (Test-Path -LiteralPath $local -PathType Leaf) {
+                $localBlob = git hash-object --no-filters -- $local
+                if ($localBlob -eq (git dotfiles rev-parse "HEAD:$path")) { continue }
+            }
+            $dest = Join-Path $backup $path
+            New-Item -ItemType Directory -Force (Split-Path $dest) | Out-Null
+            Move-Item -LiteralPath $local $dest
+            $moved++
+        }
+        if ($moved -gt 0) { Info "moved $moved existing file(s) that differ from the repo to $backup" }
+        git dotfiles checkout -f
+        Assert-Ok 'git dotfiles checkout'
+    }
+
+    # 1. Packages -------------------------------------------------------------
+    if (-not (Has winget)) { throw 'winget not found; install "App Installer" from the Microsoft Store first.' }
+
+    Step 'Installing packages'
+    Install-Winget Git.Git
+    Install-Winget Neovim.Neovim.Nightly
+    if (Test-WingetInstalled Neovim.Neovim) {
+        Write-Warning 'The stable Neovim (Neovim.Neovim) is installed too; remove it with `winget uninstall Neovim.Neovim` so the nightly one is used.'
+    }
+    Install-Winget Rime.Weasel
+    # nvim-treesitter (main branch) compiles parsers locally: it needs
+    # tree-sitter-cli >= 0.26.1 (not from npm) and a C compiler. tar/curl ship with Windows.
+    Install-Winget tree-sitter.tree-sitter-cli
+    # MSVC is the compiler the cc crate finds on Windows without extra setup. Large download.
+    Install-Winget Microsoft.VisualStudio.2022.BuildTools @(
+        '--override', '--wait --quiet --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended')
+    Update-SessionPath
+
+    # 2. Dotfiles repo --------------------------------------------------------
+    Step 'Setting up the dotfiles repo'
+    $gitDir = Get-ExistingRepo
+    if ($gitDir) {
+        Info "using the existing repo at $gitDir"
+    } else {
+        $gitDir = if ($env:DOTFILES_GIT_DIR) { $env:DOTFILES_GIT_DIR } else { Join-Path $HOME '.dotfiles' }
+        if (Test-Path -LiteralPath $gitDir) {
+            throw "$gitDir already exists but the 'git dotfiles' alias does not point to it; move it away or set DOTFILES_GIT_DIR"
+        }
+        git clone --bare --branch $Branch $Repo $gitDir
+        Assert-Ok 'git clone'
+        # Store the path with a literal $HOME so the alias reads like a hand-written one.
+        $aliasDir = $gitDir.Replace('\', '/')
+        $homeDir = $HOME.Replace('\', '/')
+        if ($aliasDir.StartsWith($homeDir)) { $aliasDir = '$HOME' + $aliasDir.Substring($homeDir.Length) }
+        git config --global alias.dotfiles "!git --git-dir=$aliasDir --work-tree=`$HOME"
+    }
+
+    git config --global alias.dotfiles-show '!git dotfiles sparse-checkout disable'
+    git config --global alias.dotfiles-hide '!sh "$HOME/.config/dotfiles/apply-hidden.sh"'
+    git dotfiles config status.showUntrackedFiles no
+    git dotfiles config core.autocrlf false
+    git dotfiles config merge.autoStash true
+
+    # A bare clone has no remote-tracking branches; add them so plain
+    # `git dotfiles pull` and `git dotfiles status` know about origin.
+    git dotfiles config remote.origin.fetch '+refs/heads/*:refs/remotes/origin/*'
+    git dotfiles fetch -q origin
+    Assert-Ok 'git dotfiles fetch'
+    git dotfiles rev-parse -q --verify '@{upstream}' | Out-Null
+    if ($LASTEXITCODE -ne 0) {
+        git dotfiles branch -q --set-upstream-to="origin/$Branch" $Branch
+        Assert-Ok 'git dotfiles branch --set-upstream-to'
+    }
+
+    # The index only exists after the first checkout.
+    if (-not (Test-Path -LiteralPath (Join-Path $gitDir 'index'))) { Invoke-CheckoutWithBackup $gitDir }
+    git dotfiles-hide
+    Assert-Ok 'git dotfiles-hide'
+
+    # 3. nvim reads ~/.config/nvim --------------------------------------------
+    Step 'Setting XDG_CONFIG_HOME'
+    [Environment]::SetEnvironmentVariable('XDG_CONFIG_HOME', "$HOME\.config", 'User')
+
+    # 4. Weasel reads the shared Rime config in ~/Library/Rime ----------------
+    Step 'Linking %APPDATA%\Rime -> ~/Library/Rime'
+    $rime = "$env:APPDATA\Rime"
+    $item = Get-Item $rime -Force -ErrorAction SilentlyContinue
+    if ($item -and $item.LinkType) {
+        Info "already a $($item.LinkType) -> $($item.Target)"
+    } else {
+        if ($item) {
+            $backupName = "Rime.bak-$(Get-Date -Format yyyyMMddHHmmss)"
+            Rename-Item $rime $backupName
+            Info "moved the existing folder to $env:APPDATA\$backupName"
+        }
+        # A junction needs neither admin rights nor Developer Mode.
+        New-Item -ItemType Junction -Path $rime -Target "$HOME\Library\Rime" | Out-Null
+    }
+
+    Step 'Done'
+    Info 'Reopen the terminal so XDG_CONFIG_HOME takes effect.'
+    Info 'Weasel: if the first-run schema / style dialog appears, close it without saving,'
+    Info 'then run "Redeploy". Check with `git dotfiles status` that Library/Rime is untouched.'
+}

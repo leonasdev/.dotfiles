@@ -1,7 +1,13 @@
 #!/usr/bin/env bash
 # Set up leonasdev's dotfiles on Ubuntu or macOS. Safe to run again.
 #
-#   bash <(curl -fsSL https://raw.githubusercontent.com/leonasdev/.dotfiles/master/install.sh)
+#   curl -fsSL https://raw.githubusercontent.com/leonasdev/.dotfiles/master/install.sh | bash
+#
+# The same command works from bash, zsh and fish. Pass options after `bash -s --`.
+# Running from a pipe is safe because everything happens inside main(), which
+# is only called on the last line: a partial download runs nothing, and by the
+# time main() starts bash has read the whole script, so nothing left on stdin
+# can be swallowed by the commands it runs.
 #
 # This script only bootstraps the repo. The package lists and the per-OS steps
 # live in ~/.config/dotfiles/install/ and are sourced from here.
