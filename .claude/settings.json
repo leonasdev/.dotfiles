@@ -29,6 +29,7 @@
     ],
     "defaultMode": "auto"
   },
+  "workflowKeywordTriggerEnabled": false,
   "statusLine": {
     "type": "command",
     "command": "~/personal/claude-statusline/statusline.sh",
@@ -51,6 +52,8 @@
       }
     }
   },
+  "awaySummaryEnabled": false,
+  "dialogExpiry": "never",
   "pluginConfigs": {
     "copy-buttons@copy-buttons": {
       "options": {
@@ -60,7 +63,11 @@
     }
   },
   "tui": "fullscreen",
+  "autoMemoryEnabled": false,
   "preferredNotifChannel": "terminal_bell",
+  "autoCompactEnabled": false,
+  "idleCompaction": false,
+  "switchModelsOnFlag": true,
   "autoScrollEnabled": true,
   "remoteControlAtStartup": false,
   "inputNeededNotifEnabled": false,
