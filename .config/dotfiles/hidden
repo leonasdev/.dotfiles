@@ -14,5 +14,8 @@
 /install.ps1
 /Library/        macos windows
 
+# Windows runs a clean nvim for now
+/.config/nvim/   linux macos
+
 # Work machines only
 /.claude/skills/jira-progress/  work

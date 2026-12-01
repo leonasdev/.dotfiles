@@ -130,12 +130,12 @@
     if (Test-WingetInstalled Neovim.Neovim) {
         Write-Warning 'The stable Neovim (Neovim.Neovim) is installed too and comes first on PATH; remove it with `winget uninstall Neovim.Neovim` so the nightly one is used.'
     }
-    # nvim-treesitter (main branch) compiles parsers locally: it needs
-    # tree-sitter-cli >= 0.26.1 (not from npm) and a C compiler. tar/curl ship with Windows.
-    Install-Winget tree-sitter.tree-sitter-cli
-    # MSVC is the compiler the cc crate finds on Windows without extra setup. Large download.
-    Install-Winget Microsoft.VisualStudio.2022.BuildTools @(
-        '--override', '--wait --quiet --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended')
+    # Windows runs a clean nvim for now: ~/.config/nvim is kept out of ~ (see
+    # ~/.config/dotfiles/hidden), so nothing nvim's config needs is installed.
+    $legacyConfig = Join-Path $env:LOCALAPPDATA 'nvim'
+    if (Test-Path -LiteralPath $legacyConfig) {
+        Write-Warning "nvim still loads the config in $legacyConfig; delete it for a clean nvim."
+    }
     Update-SessionPath
 
     # 2. Dotfiles repo --------------------------------------------------------
@@ -179,11 +179,7 @@
     git dotfiles-hide
     Assert-Ok 'git dotfiles-hide'
 
-    # 3. nvim reads ~/.config/nvim --------------------------------------------
-    Step 'Setting XDG_CONFIG_HOME'
-    [Environment]::SetEnvironmentVariable('XDG_CONFIG_HOME', "$HOME\.config", 'User')
-
-    # 4. Weasel reads the shared Rime config in ~/Library/Rime ----------------
+    # 3. Weasel reads the shared Rime config in ~/Library/Rime ----------------
     # Weasel itself is not installed here; this only links its config folder
     # when it is already installed. Run the script again after installing it.
     $weasel = Test-WingetInstalled Rime.Weasel
@@ -205,7 +201,7 @@
     }
 
     Step 'Done'
-    Info 'Reopen the terminal so PATH and XDG_CONFIG_HOME take effect.'
+    Info 'Reopen the terminal so the new PATH takes effect.'
     if ($weasel) {
         Info 'Weasel: if the first-run schema / style dialog appears, close it without saving,'
         Info 'then run "Redeploy". Check with `git dotfiles status` that Library/Rime is untouched.'

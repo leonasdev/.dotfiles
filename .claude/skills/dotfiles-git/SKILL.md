@@ -27,7 +27,7 @@ Never create per-OS or per-machine branches; the old ones survive only as `archi
 - **Small per-OS differences** go inside the config as conditionals: nvim `_G.IS_WINDOWS` / `_G.IS_MAC` / `_G.IS_WSL` (`lua/base/globals.lua`), fish `switch (uname)`, tmux `if-shell 'uname | grep -q Darwin'`.
 - **A file only one OS uses** is committed at its real path; other OSes just ignore it. If it sits somewhere visible in `~`, add it to `~/.config/dotfiles/hidden` with the OSes it belongs to (format is in that file's header), then run `git dotfiles-hide`. Anything under a dot-directory like `.config/` needs no entry.
 - **Same content, different path per OS**: keep one copy and link to it at setup time instead of duplicating.
-  - nvim on Windows reads `~/.config/nvim` because `install.ps1` sets `XDG_CONFIG_HOME`.
+  - Windows runs a clean nvim for now: `~/.config/nvim` is hidden there via `~/.config/dotfiles/hidden`.
   - Rime config lives in `~/Library/Rime`: Squirrel (macOS) reads it natively, Weasel (Windows) through a junction from `%APPDATA%\Rime`. Put frontend-specific settings in `squirrel.custom.yaml` / `weasel.custom.yaml`.
 - **Machine setup steps** (packages, env vars, links) go in the installer, keeping them idempotent: `~/.config/dotfiles/install/` for Ubuntu (`ubuntu.sh`), macOS (`macos.sh`, `Brewfile`) and both (`common.sh`); `install.ps1` for Windows. `install.sh` itself only bootstraps the repo.
 - **Files only some machines should have** (e.g. a work-only skill): list them in `~/.config/dotfiles/hidden` with a custom tag such as `work`. A machine's tags are its OS plus the machine-local `git dotfiles config dotfiles.tags` (space-separated). Hiding a skill or config this way really disables it on other machines, unlike hiding a README.
