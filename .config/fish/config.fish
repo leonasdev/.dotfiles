@@ -1,5 +1,14 @@
 ### --- 1. Path Management ---
+# Homebrew on macOS (Apple Silicon or Intel)
+for brew in /opt/homebrew/bin/brew /usr/local/bin/brew
+    if test -x $brew
+        $brew shellenv fish | source
+        break
+    end
+end
+
 fish_add_path "$HOME/.local/bin" \
+              "$HOME/.local/go/bin" \
               "$HOME/go/bin" \
               "$HOME/.cargo/bin" \
               "/usr/local/go/bin"
@@ -28,6 +37,8 @@ set -gx FZF_DEFAULT_OPTS $FZF_NON_COLOR_OPTS \
 
 ### --- 3. Fish Internal Variables ---
 set -g fish_greeting ""
+# Show commands in blue, as fish 3 did by default (fish 4 changed it to normal).
+set -g fish_color_command blue
 
 
 ### --- 4. Interactive only --- 

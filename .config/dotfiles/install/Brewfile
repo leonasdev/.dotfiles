@@ -1,0 +1,14 @@
+# macOS packages, installed by ~/install.sh with `brew bundle`.
+# nvim (nightly) and rust (rustup) are installed by the script itself;
+# node comes from nvm.fish.
+
+brew "fish"
+brew "tmux"
+brew "fzf"
+brew "eza"
+brew "fd"
+brew "ripgrep"
+brew "go"
+brew "uv"
+brew "oh-my-posh"
+brew "tree-sitter-cli"

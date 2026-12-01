@@ -1,15 +1,15 @@
 # leonasdev's dotfiles: Windows setup.
 # Run once per new machine; safe to run again.
 #
-#   powershell -ExecutionPolicy Bypass -File $HOME\install.ps1
+#   irm https://raw.githubusercontent.com/leonasdev/.dotfiles/master/install.ps1 | iex
 #
-# On a machine without the repo yet, clone first (or let step 1 do it):
-#   git clone --bare git@github.com:leonasdev/.dotfiles.git $HOME\.dotfiles
+# or, once the repo is checked out:
+#   powershell -ExecutionPolicy Bypass -File $HOME\install.ps1
 
 $ErrorActionPreference = 'Stop'
 
 $GitDir = "$HOME\.dotfiles"
-$Repo   = if ($env:DOTFILES_REPO) { $env:DOTFILES_REPO } else { 'git@github.com:leonasdev/.dotfiles.git' }
+$Repo   = if ($env:DOTFILES_REPO) { $env:DOTFILES_REPO } else { 'https://github.com/leonasdev/.dotfiles.git' }
 $Branch = if ($env:DOTFILES_BRANCH) { $env:DOTFILES_BRANCH } else { 'master' }
 
 function Step($msg) { Write-Host "==> $msg" -ForegroundColor Blue }

@@ -29,7 +29,7 @@ Never create per-OS or per-machine branches; the old ones survive only as `archi
 - **Same content, different path per OS**: keep one copy and link to it at setup time instead of duplicating.
   - nvim on Windows reads `~/.config/nvim` because `install.ps1` sets `XDG_CONFIG_HOME`.
   - Rime config lives in `~/Library/Rime`: Squirrel (macOS) reads it natively, Weasel (Windows) through a junction from `%APPDATA%\Rime`. Put frontend-specific settings in `squirrel.custom.yaml` / `weasel.custom.yaml`.
-- **Machine setup steps** (packages, env vars, links) go in `install.sh` (Linux/macOS) or `install.ps1` (Windows), keeping them idempotent.
+- **Machine setup steps** (packages, env vars, links) go in the installer, keeping them idempotent: `~/.config/dotfiles/install/` for Ubuntu (`ubuntu.sh`), macOS (`macos.sh`, `Brewfile`) and both (`common.sh`); `install.ps1` for Windows. `install.sh` itself only bootstraps the repo.
 - **Files only some machines should have** (e.g. a work-only skill): list them in `~/.config/dotfiles/hidden` with a custom tag such as `work`. A machine's tags are its OS plus the machine-local `git dotfiles config dotfiles.tags` (space-separated). Hiding a skill or config this way really disables it on other machines, unlike hiding a README.
 - **Machine-local settings** (secrets, one-off tweaks) go in untracked local files that the tracked config loads if present, never in a branch.
 - **The repo is public.** Anything containing company-internal details (internal URLs, project keys, processes) must not be committed here, tag or not.
