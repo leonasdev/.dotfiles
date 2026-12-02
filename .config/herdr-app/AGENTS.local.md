@@ -9,9 +9,42 @@ every machine. Only these files are mine; everything else here is Herdr's
 - `settings.json`
 - `themes/my-colorscheme.json`
 - `mods/tmux-prefix/`
+- `layouts/my-main.json`
+- `mods/my-status/`
 
 Develop in place here, then commit with `git dotfiles`. Don't edit shipped
 layouts or mods; clone them first (`mod.clone` / `layout.clone`).
+
+## Testing: use a sandbox window, not mine
+
+I keep working in my Herdr window while you develop, so never run commands
+that change it (`pane.split` / `zoom` / `close`, `layout.switch`,
+`app.theme`, opening overlays). Read-only calls (`status`, `ls`, `shot`,
+`check`) are fine.
+
+- Run a second window with its own home:
+  `HERDR_APP_HOME="$HOME/.cache/hsb" nohup herdr-app &`, and prefix every
+  CLI call for it with that variable. Keep the path short: the control socket
+  path must fit SUN_LEN.
+- Copy the files you're changing there, test and screenshot there, and copy
+  them back here only after I approve.
+- Both windows share herdr-core, so spaces, tabs and terminals are shared;
+  layout, focus, zoom, theme, mods and keys are per window. Do pane
+  experiments only in the sandbox's own `sandbox` space (folder
+  `~/.cache/hsb-work`).
+
+## Clones of shipped layouts and mods
+
+My layout is `my-main`, a clone of `main`. Clones don't get Herdr's updates:
+the shipped originals stay next to them, so compare the two (for example
+`diff layouts/main.json layouts/my-main.json`) and merge Herdr's changes by
+hand. Keep each clone's changes small.
+
+- `layouts/my-main.json`: same as `main`, except the status bar uses
+  `my-status`.
+- `mods/my-status/` (clone of `workspace-status`): shows a solid `ZOOM` chip
+  at the start of the status bar while the shown tab is zoomed, like tmux's
+  Z flag. Click it to unzoom.
 
 ## Mods
 
