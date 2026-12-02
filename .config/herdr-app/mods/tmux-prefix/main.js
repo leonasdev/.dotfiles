@@ -1,5 +1,5 @@
 import { View, div } from "gpui-kit";
-import { closeOverlay, focused, hc, nextCommand, props, run, spaces } from "herdr";
+import { closeOverlay, focused, hc, nextCommand, props, run, shared, spaces } from "herdr";
 
 // Ctrl+A, then a key. Nothing is drawn: the overlay is an invisible 1×1 popup
 // (mod.json: frame "none") that only exists to catch the next key.
@@ -19,13 +19,27 @@ const BINDINGS = [
   ["j", "Focus down", "pane.go", { direction: "down" }],
   ["k", "Focus up", "pane.go", { direction: "up" }],
   ["l", "Focus right", "pane.go", { direction: "right" }],
-  ["ctrl-j", "Next space", "space.next", {}, true],
-  ["ctrl-k", "Previous space", "space.prev", {}, true],
-  ["ctrl-h", "Previous tab", "tab.prev", {}, true],
-  ["ctrl-l", "Next tab", "tab.next", {}, true],
+  // Down / up the sidebar's tabs, across spaces and machines.
+  ["ctrl-j", "Next tab in the sidebar", "tab.select", () => ({ id: sidebarTab(1) }), true],
+  ["ctrl-k", "Previous tab in the sidebar", "tab.select", () => ({ id: sidebarTab(-1) }), true],
   ["m", "Zoom pane", "pane.zoom"],
   ...Array.from({ length: 10 }, (_, i) => [String(i), `Tab ${i === 0 ? 10 : i}`, "tab.select", { index: i === 0 ? 10 : i }]),
 ];
+
+// The tab `step` places from the shown one in the sidebar's list, wrapping around.
+// my-spaces publishes that list (shared "sidebar.tabs": folded spaces left out);
+// without it, every space's tabs in order, this computer first.
+function sidebarTab(step) {
+  let order = shared("sidebar.tabs");
+  if (!Array.isArray(order) || !order.length) {
+    const byMachine = (s) => (s.machine ? `1${s.machine}` : "0");
+    order = [...spaces()].sort((a, b) => byMachine(a).localeCompare(byMachine(b)) || a.index - b.index)
+      .flatMap((s) => (s.tabs ?? []).map((t) => t.id));
+  }
+  const at = order.indexOf(focused()?.tab);
+  if (at < 0) return order[0];
+  return order[(at + step + order.length) % order.length];
+}
 
 function currentMachine() {
   const id = focused()?.space;
