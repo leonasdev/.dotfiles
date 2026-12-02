@@ -11,6 +11,8 @@ every machine. Only these files are mine; everything else here is Herdr's
 - `mods/tmux-prefix/`
 - `layouts/my-main.json`
 - `mods/my-status/`
+- `mods/my-spaces/`
+- `mods/my-titlebar/`
 
 Develop in place here, then commit with `git dotfiles`. Don't edit shipped
 layouts or mods; clone them first (`mod.clone` / `layout.clone`).
@@ -40,8 +42,25 @@ the shipped originals stay next to them, so compare the two (for example
 `diff layouts/main.json layouts/my-main.json`) and merge Herdr's changes by
 hand. Keep each clone's changes small.
 
-- `layouts/my-main.json`: same as `main`, except the status bar uses
-  `my-status`.
+- `layouts/my-main.json`: `main` with the sidebar as the only navigation:
+  - no tab bar: its block shows `my-titlebar` instead (34px);
+  - no agents list: the sidebar holds only `my-spaces`;
+  - the status bar uses `my-status`.
+  The Files / Changes panel is still in the layout but has no buttons for now.
+- `mods/my-spaces/` (clone of `spaces`): one tree, machine → space → tab.
+  - Machines: 13px bold, `dim`; a line above each but the first; only the
+    status dot until hovered, then + (new space) and the fold arrow.
+  - Spaces: plain 12px `dim` labels with no avatar, 22px rows; click folds;
+    + (new tab) and the arrow on hover; folded, the tab count and most urgent status.
+  - Tabs: one 13px row each, showing the tab's focused pane (else its lead):
+    icon, label, folder for a shell, time, that pane's status. Click shows the
+    tab, × on hover closes it. A split tab has a ⊞N chip, coloured when another
+    pane is blocked or done; resting on the chip 300 ms lists the panes under
+    the row (it stays open over the chip or the list).
+  - Publishes the listed tab ids as shared `sidebar.tabs` and the agent order
+    (`setAgentOrder`) in tree order.
+- `mods/my-titlebar/` (new): a thin bar with "space / tab" and the window
+  buttons; its block is `window_drag`.
 - `mods/my-status/` (clone of `workspace-status`): shows a solid `ZOOM` chip
   at the start of the status bar while the shown tab is zoomed, like tmux's
   Z flag. Click it to unzoom.
@@ -56,6 +75,8 @@ hand. Keep each clone's changes small.
   "fix" it back to the original.
 - `ctrl-a` prefix, no visible popup. Bindings are `BINDINGS` in `main.js`;
   the openers are the `ctrl-a` entries in `keys.json`.
+- `ctrl-j` / `ctrl-k` walk the sidebar's tabs top to bottom across spaces and
+  machines (shared `sidebar.tabs` from `my-spaces`), wrapping around.
 
 ## Theme
 

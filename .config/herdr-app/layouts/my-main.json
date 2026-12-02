@@ -29,18 +29,7 @@
               "id": "spaces",
               "type": "block",
               "content": {
-                "mod": "spaces"
-              },
-              "size": {
-                "weight": 1
-              },
-              "min": 90
-            },
-            {
-              "id": "agents",
-              "type": "block",
-              "content": {
-                "mod": "agents"
+                "mod": "my-spaces"
               },
               "size": {
                 "weight": 1
@@ -79,10 +68,10 @@
           "id": "tabs",
           "type": "block",
           "content": {
-            "mod": "tabs"
+            "mod": "my-titlebar"
           },
           "size": {
-            "px": 42
+            "px": 34
           },
           "window_drag": true
         },
