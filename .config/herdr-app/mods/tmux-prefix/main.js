@@ -27,7 +27,7 @@ const BINDINGS = [
 ];
 
 // The tab `step` places from the shown one in the sidebar's list, wrapping around.
-// my-spaces publishes that list (shared "sidebar.tabs": folded spaces left out);
+// leonasdev-sidebar publishes that list (shared "sidebar.tabs": folded spaces left out);
 // without it, every space's tabs in order, this computer first.
 function sidebarTab(step) {
   let order = shared("sidebar.tabs");
