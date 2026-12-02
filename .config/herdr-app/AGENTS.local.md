@@ -48,8 +48,10 @@ hand. Keep each clone's changes small.
   - the status bar uses `my-status`.
   The Files / Changes panel is still in the layout but has no buttons for now.
 - `mods/my-spaces/` (clone of `spaces`): one tree, machine → space → tab.
-  - Machines: 13px bold, `dim`; a line above each but the first; only the
-    status dot until hovered, then + (new space) and the fold arrow.
+  - Machines: section headings in the shipped size and grey (11px, `dim`); a
+    `border`-coloured line runs from the name to the status dot, with 10px
+    above each but the first; only the status dot until hovered, then +
+    (new space) and the fold arrow.
   - Spaces: plain 12px `dim` labels with no avatar, 22px rows; click folds;
     + (new tab) and the arrow on hover; folded, the tab count and most urgent status.
   - Tabs: one 13px row each, showing the tab's focused pane (else its lead):
