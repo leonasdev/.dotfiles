@@ -470,14 +470,14 @@ export default class Spaces extends View {
       const rebuilt = this.rebuilt(machine) || !!repair;
       const login = machine?.state === "needs_login" ? `hc machine login ${m}` : null;
       const folded = this.folded.has(m);
-      const icon = svg(`mods/workspace-chrome/${m ? "server" : "monitor"}.svg`).size(collapsed ? 13 : 16).flex_none();
+      const icon = svg(`mods/workspace-chrome/${m ? "server" : "monitor"}.svg`).size(13).flex_none();
       const badge = div().absolute().right(-3).bottom(-2).size(6).rounded(3).border_1().border_color(t.chrome).bg(connected ? t.ansi2 : t.dim);
-      // Machines are the top level: bigger and bold, in the shipped grey; a line
-      // across the sidebar starts each one but the first. Only their status dot shows until hovered; then + and the fold arrow.
+      // Machines are the top level, in the shipped size and grey; a line runs from
+      // the name to the status dot, so each machine reads as a section heading. Only their status dot shows until hovered; then + and the fold arrow.
       const over = this.hoverMachine === (m ?? "local");
-      const head = h_flex().id(`machine-${m ?? "local"}`).h(collapsed ? 26 : 30).flex_none().px(collapsed ? 0 : 8).gap(8).items_center().text_color(t.dim)
+      const head = h_flex().id(`machine-${m ?? "local"}`).h(26).flex_none().px(collapsed ? 0 : 8).gap(7).items_center().text_color(t.dim)
         .when(collapsed, el => el.text_size(11))
-        .when(!collapsed, el => el.text_size(13).font_semibold().rounded(8)
+        .when(!collapsed, el => el.text_size(11).rounded(8)
           .on_hover((on, cx) => {
             if (on) this.hoverMachine = m ?? "local";
             else if (this.hoverMachine === (m ?? "local")) this.hoverMachine = null;
@@ -496,7 +496,9 @@ export default class Spaces extends View {
           .on_click((_e, cx) => { cx.stop_propagation(); openOverlay({ mod: "machine-add", kind: "dialog", width: 560 }); }).child("⚠")))
         .when(!collapsed, el => el.child(icon))
         .when(collapsed, el => el.child(div().relative().flex_none().child(icon).when(Boolean(m), el => el.child(badge))))
-        .when(!collapsed, el => el.child(div().flex_1().truncate().child(m ?? "This computer"))
+        .when(!collapsed, el => el.child(div().flex_initial().min_w(0).truncate().child(m ?? "This computer"))
+          // The rest of the row is a line: the machine heads a section.
+          .child(div().flex_1().min_w(12).h(1).bg(t.border))
           .when(!connected && !rebuilt && !login, el => el.child(div().flex_none().child((machine?.state ?? "asleep").replace(/_/g, " "))))
           .when(rebuilt, el => el.child(h_flex().flex_none().gap(3).items_center()
             .child(div().max_w(140).truncate().child(repair?.error || "rebuilt ·"))
@@ -517,7 +519,8 @@ export default class Spaces extends View {
           .child(h_flex().size(18).rounded(5).border_1().border_color(t.dim).items_center().justify_center()
             .child(svg("mods/workspace-chrome/plus.svg").size(10))))
         .when(!collapsed, el => el.child(svg("mods/workspace-chrome/plus.svg").size(12)).child("New space there"));
-      const rule = !collapsed && mi > 0 ? [div().id(`machine-rule-${m ?? "local"}`).h(1).mt(10).mb(6).flex_none().bg(t.border)] : [];
+      // Room above each machine but the first (its own row carries the line).
+      const rule = !collapsed && mi > 0 ? [div().id(`machine-gap-${m ?? "local"}`).h(10).flex_none()] : [];
       if (!collapsed && rebuilt) { before += rule.length + 1; return [...rule, head]; }
       const cell = collapsed ? railCell : (el) => el;
       const guidance = !collapsed && login ? [v_flex().px(8).pb(6).gap(3).flex_none()
