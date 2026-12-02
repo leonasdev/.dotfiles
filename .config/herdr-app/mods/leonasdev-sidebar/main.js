@@ -3,7 +3,7 @@
 // its first terminal is in now, only where unusual: branch, ahead/behind. Click to
 // switch, right-click for its menu, drag to reorder.
 //
-// my-spaces (clone of spaces): each space's agents are listed under it, so this
+// leonasdev-sidebar (clone of spaces): each space's agents are listed under it, so this
 // one tree replaces the separate agents list. See agentRows().
 
 import { View, div, svg, image } from "gpui-kit";

@@ -29,7 +29,7 @@
               "id": "spaces",
               "type": "block",
               "content": {
-                "mod": "my-spaces"
+                "mod": "leonasdev-sidebar"
               },
               "size": {
                 "weight": 1
@@ -68,7 +68,7 @@
           "id": "tabs",
           "type": "block",
           "content": {
-            "mod": "my-titlebar"
+            "mod": "leonasdev-titlebar"
           },
           "size": {
             "px": 34
@@ -149,7 +149,7 @@
           "id": "status",
           "type": "block",
           "content": {
-            "mod": "my-status"
+            "mod": "leonasdev-statusbar"
           },
           "size": {
             "px": 28

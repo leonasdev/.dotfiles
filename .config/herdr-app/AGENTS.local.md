@@ -9,10 +9,10 @@ every machine. Only these files are mine; everything else here is Herdr's
 - `settings.json`
 - `themes/my-colorscheme.json`
 - `mods/tmux-prefix/`
-- `layouts/my-main.json`
-- `mods/my-status/`
-- `mods/my-spaces/`
-- `mods/my-titlebar/`
+- `layouts/leonasdev.json`
+- `mods/leonasdev-statusbar/`
+- `mods/leonasdev-sidebar/`
+- `mods/leonasdev-titlebar/`
 
 Develop in place here, then commit with `git dotfiles`. Don't edit shipped
 layouts or mods; clone them first (`mod.clone` / `layout.clone`).
@@ -37,17 +37,23 @@ that change it (`pane.split` / `zoom` / `close`, `layout.switch`,
 
 ## Clones of shipped layouts and mods
 
-My layout is `my-main`, a clone of `main`. Clones don't get Herdr's updates:
-the shipped originals stay next to them, so compare the two (for example
-`diff layouts/main.json layouts/my-main.json`) and merge Herdr's changes by
-hand. Keep each clone's changes small.
+My layout is `leonasdev` (my personal one), a clone of `main`. Clones don't
+get Herdr's updates: the shipped originals stay next to them, so compare the
+two (for example `diff layouts/main.json layouts/leonasdev.json`) and merge
+Herdr's changes by hand. Keep each clone's changes small.
 
-- `layouts/my-main.json`: `main` with the sidebar as the only navigation:
-  - no tab bar: its block shows `my-titlebar` instead (34px);
-  - no agents list: the sidebar holds only `my-spaces`;
-  - the status bar uses `my-status`.
+Naming: the layout's own mods are `leonasdev-<region>`, named after the part
+of the window they draw (sidebar, titlebar, statusbar), not after a feature,
+so new features fit under the same name. The prefix keeps them clear of
+Herdr's shipped mod names. A new feature goes into its region's mod, or a new
+`leonasdev-<region>` mod for a new region.
+
+- `layouts/leonasdev.json`: `main` with the sidebar as the only navigation:
+  - no tab bar: its block shows `leonasdev-titlebar` instead (34px);
+  - no agents list: the sidebar holds only `leonasdev-sidebar`;
+  - the status bar uses `leonasdev-statusbar`.
   The Files / Changes panel is still in the layout but has no buttons for now.
-- `mods/my-spaces/` (clone of `spaces`): one tree, machine → space → tab.
+- `mods/leonasdev-sidebar/` (clone of `spaces`): one tree, machine → space → tab.
   - Machines: section headings in the shipped size and grey (11px, `dim`); a
     `border`-coloured line runs from the name to the status dot, with 10px
     above each but the first; only the status dot until hovered, then +
@@ -61,9 +67,9 @@ hand. Keep each clone's changes small.
     the row (it stays open over the chip or the list).
   - Publishes the listed tab ids as shared `sidebar.tabs` and the agent order
     (`setAgentOrder`) in tree order.
-- `mods/my-titlebar/` (new): a thin bar with "space / tab" and the window
+- `mods/leonasdev-titlebar/` (new): a thin bar with "space / tab" and the window
   buttons; its block is `window_drag`.
-- `mods/my-status/` (clone of `workspace-status`): shows a solid `ZOOM` chip
+- `mods/leonasdev-statusbar/` (clone of `workspace-status`): shows a solid `ZOOM` chip
   at the start of the status bar while the shown tab is zoomed, like tmux's
   Z flag. Click it to unzoom.
 
@@ -78,7 +84,7 @@ hand. Keep each clone's changes small.
 - `ctrl-a` prefix, no visible popup. Bindings are `BINDINGS` in `main.js`;
   the openers are the `ctrl-a` entries in `keys.json`.
 - `ctrl-j` / `ctrl-k` walk the sidebar's tabs top to bottom across spaces and
-  machines (shared `sidebar.tabs` from `my-spaces`), wrapping around.
+  machines (shared `sidebar.tabs` from `leonasdev-sidebar`), wrapping around.
 
 ## Theme
 
