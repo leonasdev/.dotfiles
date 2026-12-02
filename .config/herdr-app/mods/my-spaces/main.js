@@ -808,12 +808,15 @@ export default class Spaces extends View {
           })
           .child(svg("mods/workspace-chrome/layers.svg").size(10))
           .child(String(ps.length))))
-        .when(hovered, (el) => el.child(div().id(`tab-close-${tab.id}`).flex_none().p(2).rounded(4).text_color(t.dim)
-          .hover((s) => s.bg(t.hover).text_color(t.foreground))
-          .tooltip("Close tab")
-          .on_click((_e, cx) => { cx.stop_propagation(); run("tab.close", { id: tab.id }); })
-          .child(svg("mods/workspace-chrome/x.svg").size(12))))
-        .when(!hovered && Boolean(when), (el) => el.child(div().flex_none().text_size(11).text_color(t.dim).child(duration(info.now - when))))
+        // The time and, on hover, the × share one fixed slot, so nothing left of it
+        // (the ⊞ chip) moves when the pointer comes onto the row.
+        .child(h_flex().w(26).flex_none().justify_end().items_center()
+          .when(hovered, (el) => el.child(div().id(`tab-close-${tab.id}`).flex_none().p(2).rounded(4).text_color(t.dim)
+            .hover((s) => s.bg(t.hover).text_color(t.foreground))
+            .tooltip("Close tab")
+            .on_click((_e, cx) => { cx.stop_propagation(); run("tab.close", { id: tab.id }); })
+            .child(svg("mods/workspace-chrome/x.svg").size(12))))
+          .when(!hovered && Boolean(when), (el) => el.child(div().flex_none().text_size(11).text_color(t.dim).child(duration(info.now - when)))))
         .when(Boolean(status), (el) => el.child(agentStatus(t, status)));
       if (!many) return row;
       return v_flex()
