@@ -65,14 +65,36 @@ Herdr's shipped mod names. A new feature goes into its region's mod, or a new
   - Machines: section headings in the shipped size and grey (11px, `dim`); a
     `border`-coloured line runs from the name to the status dot, with 10px
     above each but the first; only the status dot until hovered, then +
-    (new space) and the fold arrow.
+    (new space) and the fold arrow. Plain cursor; click folds.
   - Spaces: plain 12px `dim` labels with no avatar, 22px rows; click folds;
-    + (new tab) and the arrow on hover; folded, the tab count and most urgent status.
-  - Tabs: one 13px row each, showing the tab's focused pane (else its lead):
-    icon, label, folder for a shell, time, that pane's status. Click shows the
-    tab, × on hover closes it. A split tab has a ⊞N chip, coloured when another
-    pane is blocked or done; resting on the chip 300 ms lists the panes under
-    the row (it stays open over the chip or the list).
+    + (new tab) and the arrow on hover (the arrow lights up on hover like the +);
+    folded, the tab count and most urgent status (the old spinner / "Needs you"
+    marks, at the row's end: there is no card there).
+  - Tabs: one 13px, 34px-high row each, showing the tab's focused pane (else
+    its lead): its deck, label, folder for a shell, time (× on hover closes the
+    tab). Click shows the tab. No pointer cursor on tab or pane rows (only
+    buttons such as a machine's login Copy have one).
+  - The deck, modelled on Rex: the tab's panes as program cards (26×20, glyph
+    16px; Herdr's program table gives the tile colour and glyph colour, like the
+    Terminals layout's tab bar) stacked straight behind each other, each card
+    further back 3px higher and 2px narrower a side, 4 at most. Order: the shown
+    pane, then by recent focus (`localStorage` `tabs.focus-order`). The whole
+    deck, peeks included, is centred in the row. Changes slide natively
+    (`transition`, 220 ms); cards past the fourth stay, invisible, so they slide
+    back in. Card ids carry their deck's key, or the open list's cards would
+    share motion with the deck's.
+  - Status: a dot on the deck's top-right corner, the tab's most urgent status
+    (`tab.status`, so another pane needing me shows too): blocked red, done
+    blue, working yellow and pulsing; nothing when idle.
+  - A split tab opens after the pointer rests on it 375 ms (the row and its
+    list are one hover area; it folds 150 ms after leaving both): the deck folds
+    to its front card and the other panes slide open under it, in the deck's
+    order, each with its own card and status dot. Picking one swaps it with the
+    front card; focus moved any other way keeps recent-focus order.
+  - Indents (from the list's edge, constants at the top of `main.js`): tabs
+    12px, an open tab's panes 24px. A worktree space sits beside its repo
+    space's tabs (its branch icon lines up with their cards); its own tabs and
+    panes are 12px further in.
   - Publishes the listed tab ids as shared `sidebar.tabs` and the agent order
     (`setAgentOrder`) in tree order.
 - `mods/leonasdev-titlebar/` (new): a thin bar with "space / tab" and the window
