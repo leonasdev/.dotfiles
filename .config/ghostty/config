@@ -1,0 +1,5 @@
+font-family = "JetBrains Mono Regular"
+# Render Claude Code's ⏺ (U+23FA) with a monochrome glyph instead of falling back to Apple Color Emoji
+font-codepoint-map = U+23FA=STIX Two Math
+theme = my-colorscheme
+bell-features = system

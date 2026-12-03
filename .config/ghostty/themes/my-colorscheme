@@ -1,0 +1,40 @@
+background = #00131c
+foreground = #CCCCA5
+
+cursor-color = #CCCCA5
+cursor-text = #00131c
+
+selection-background = #233f4c
+selection-foreground = #CCCCA5
+
+# black
+palette = 0=#002333
+palette = 8=#808079
+
+# red
+palette = 1=#e94969
+palette = 9=#e94969 
+
+# green
+palette = 2=#78ba8d
+palette = 10=#78ba8d
+
+# yellow
+palette = 3=#caa944
+palette = 11=#caa944
+
+# blue
+palette = 4=#5ca8cc
+palette = 12=#5ca8cc
+
+# magenta
+palette = 5=#C480BD
+palette = 13=#C480BD
+
+# cyan
+palette = 6=#a3ccca
+palette = 14=#a3ccca
+
+# white
+palette = 7=#999982
+palette = 15=#999982
