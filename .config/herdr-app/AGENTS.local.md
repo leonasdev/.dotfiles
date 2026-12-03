@@ -85,6 +85,8 @@ Herdr's shipped mod names. A new feature goes into its region's mod, or a new
   the openers are the `ctrl-a` entries in `keys.json`.
 - `ctrl-j` / `ctrl-k` walk the sidebar's tabs top to bottom across spaces and
   machines (shared `sidebar.tabs` from `leonasdev-sidebar`), wrapping around.
+- `h` / `j` / `k` / `l` end a zoom before moving, like tmux's select-pane
+  (`goPane` in `main.js`); `m` zooms.
 
 ## Theme
 
