@@ -24,6 +24,7 @@ const BINDINGS = [
   ["ctrl-j", "Next tab in the sidebar", "tab.select", () => ({ id: sidebarTab(1) }), true],
   ["ctrl-k", "Previous tab in the sidebar", "tab.select", () => ({ id: sidebarTab(-1) }), true],
   ["m", "Zoom pane", "pane.zoom"],
+  ["enter", "Copy mode", "mod.open", { name: "copy-mode" }],
   ...Array.from({ length: 10 }, (_, i) => [String(i), `Tab ${i === 0 ? 10 : i}`, "tab.select", { index: i === 0 ? 10 : i }]),
 ];
 

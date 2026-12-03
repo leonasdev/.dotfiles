@@ -87,7 +87,7 @@
                 "pane": {
                   "header": {
                     "content": {
-                      "mod": "pane"
+                      "mod": "leonasdev-pane"
                     },
                     "reveal": "always",
                     "height": 30,

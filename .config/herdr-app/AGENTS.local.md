@@ -13,6 +13,8 @@ every machine. Only these files are mine; everything else here is Herdr's
 - `mods/leonasdev-statusbar/`
 - `mods/leonasdev-sidebar/`
 - `mods/leonasdev-titlebar/`
+- `mods/leonasdev-pane/`
+- `mods/copy-mode/`
 
 Develop in place here, then commit with `git dotfiles`. Don't edit shipped
 layouts or mods; clone them first (`mod.clone` / `layout.clone`).
@@ -34,6 +36,11 @@ that change it (`pane.split` / `zoom` / `close`, `layout.switch`,
   layout, focus, zoom, theme, mods and keys are per window. Do pane
   experiments only in the sandbox's own `sandbox` space (folder
   `~/.cache/hsb-work`).
+- The sandbox shows a small yellow SANDBOX label at the right end of its
+  status bar (`mods/sandbox-badge/`, in the sandbox's own layout only).
+- More than one agent may use the sandbox at a time, and syncing this folder
+  into it replaces what another agent was testing there. Before copying a
+  sandbox file back, diff it against this folder: copy back only your changes.
 
 ## Clones of shipped layouts and mods
 
@@ -51,7 +58,8 @@ Herdr's shipped mod names. A new feature goes into its region's mod, or a new
 - `layouts/leonasdev.json`: `main` with the sidebar as the only navigation:
   - no tab bar: its block shows `leonasdev-titlebar` instead (34px);
   - no agents list: the sidebar holds only `leonasdev-sidebar`;
-  - the status bar uses `leonasdev-statusbar`.
+  - the status bar uses `leonasdev-statusbar`;
+  - pane headers use `leonasdev-pane`.
   The Files / Changes panel is still in the layout but has no buttons for now.
 - `mods/leonasdev-sidebar/` (clone of `spaces`): one tree, machine → space → tab.
   - Machines: section headings in the shipped size and grey (11px, `dim`); a
@@ -71,7 +79,11 @@ Herdr's shipped mod names. A new feature goes into its region's mod, or a new
   buttons; its block is `window_drag`.
 - `mods/leonasdev-statusbar/` (clone of `workspace-status`): shows a solid `ZOOM` chip
   at the start of the status bar while the shown tab is zoomed, like tmux's
-  Z flag. Click it to unzoom.
+  Z flag. Click it to unzoom. While copy mode runs, a yellow `COPY` chip
+  (`ansi3` on `background`) comes before it.
+- `mods/leonasdev-pane/` (clone of `pane`): the pane header. In copy mode it
+  shows tmux's position, `[from_bottom/history]`, as a yellow chip at its right
+  (shared `copy-mode`).
 
 ## Mods
 
@@ -87,6 +99,32 @@ Herdr's shipped mod names. A new feature goes into its region's mod, or a new
   machines (shared `sidebar.tabs` from `leonasdev-sidebar`), wrapping around.
 - `h` / `j` / `k` / `l` end a zoom before moving, like tmux's select-pane
   (`goPane` in `main.js`); `m` zooms.
+- `Enter` opens copy mode (`mod.open` copy-mode).
+
+### copy-mode
+
+- My own, written 2026-12-03: tmux's vi copy mode. An invisible 1×1 popup
+  holds the keyboard while it runs; it publishes shared `copy-mode`
+  (`{terminal, pane, mode, end, from_bottom, total, history}`) for the
+  status bar's COPY chip and the pane header's position.
+- Keys: `h j k l` / arrows (with counts: `5j`), `0` `^` `$`, `g` `G`,
+  `ctrl-b` `ctrl-f` `ctrl-u` `ctrl-d`, `v` / `V` (again: drop the selection),
+  `y` copies and stays in copy mode (selection dropped, like my tmux),
+  `Enter` copies and leaves, `q` / `Esc` / `ctrl-c` leave. Leaving clears the
+  selection and scrolls back to the bottom. `herdr-app do copy-mode.<key>`
+  presses a key (how it was tested).
+- Herdr 0.1.18 has no copy cursor, so a one-cell selection is the cursor: in
+  cursor mode the position is tracked in the mod and the view scrolled with
+  `terminal.scroll`; while selecting, `terminal.adjust_selection` moves the
+  end. Herdr's line mode turns into a character selection once the end moves,
+  so `V` re-adds `line_end` / `line_start` after each motion.
+- Not done yet (needs text): `w` `b` `e`, search `/ ? n N`, a `$` without the
+  one-frame stretch. Wait for the release after 0.1.18 with herdr-app PR #1558
+  (`terminalRows`, `terminal.select {to}`, `terminal.send_key`), not `hc read`
+  (it starts in over a second here, and its lines don't match wrapped rows).
+  Then also simplify `V` and selections with `select {to}`, and send
+  tmux-prefix's literal prefix with `terminal.send_key` instead of `hc keys`.
+  See herdr-app issue #1287 for the missing copy-cursor API.
 
 ## Theme
 
