@@ -10,11 +10,20 @@ import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle } from "gpui-base";
 import { spaces, machines, panes, agents, run, openOverlay, exec, hc, home, theme, shared, setShared, setAgentOrder, watchFolder, window, layout } from "herdr";
 
-// A split tab opens its panes once the pointer has stayed this long on its ⊞
-// chip, and folds them this long after the pointer leaves the chip and them
-// (long enough to cross from the chip down to the first pane).
-const EXPAND_MS = 300;
+// A split tab opens its panes once the pointer has stayed this long on its row,
+// and folds them this long after the pointer leaves the row and them.
+const EXPAND_MS = 375;
 const FOLD_MS = 150;
+// An open split tab's pane rows, and how its list slides open and shut.
+const PANE_ROW = 24;
+// The tree's indents, from the list's edge: a space's tabs sit TAB_INDENT in,
+// an open tab's panes PANE_INDENT in. A worktree space belongs to its repo's
+// space beside that space's tabs: its row starts where their cards do, and its
+// own tabs and panes sit TREE_STEP further in.
+const TAB_INDENT = 12;
+const PANE_INDENT = 24;
+const TREE_STEP = 12;
+const UNFOLD = { duration: 180, easing: "ease-out" };
 // Shared: the sidebar's tab ids in the order it lists them.
 const TAB_ORDER = "sidebar.tabs";
 
@@ -139,6 +148,104 @@ function programIcon(p, size, color) {
   return p.tint ? svg(p.icon).size(size).flex_none().text_color(color) : image(p.icon).w(size).h(size).flex_none();
 }
 
+// A tab's icon is a deck of its panes' program tiles, like cards stacked straight
+// behind each other: the shown pane in front, then the others by how recently they
+// had the focus. Each card further back sits PEEK px higher and INSET px narrower
+// on each side, so only its top edge shows; DECK cards show at most. When the
+// order changes the cards slide to their new places (natively, no timer).
+// Cards are wider than tall, as Rex draws them: TAB_CARD in a tab row, PANE_CARD in
+// an open split tab's pane list.
+const TAB_CARD = { w: 26, h: 20, glyph: 16 };
+const PANE_CARD = { w: 21, h: 16, glyph: 13 };
+const PEEK = 3;
+const INSET = 2;
+const DECK = 4;
+// The whole deck, peeks included, is centred in the tab row (as Rex does): the
+// more cards show, the lower the front one sits. A full deck is 29px tall.
+const TAB_ROW = 34;
+const SLIDE = { duration: 220, easing: "ease-out" };
+
+// One card: the program's tile colour with its glyph, or the terminal glyph when it has none.
+// `gone`: tucked behind the front card and faded out (an open tab's back cards).
+function card(id, prog, depth, t, size, gone = false) {
+  const hidden = gone || depth >= DECK;
+  const d = gone ? 0 : Math.min(depth, DECK - 1);
+  const g = size.glyph;
+  const glyph = programIcon(prog, g, prog?.color ?? t.foreground) ?? svg("mods/workspace-chrome/terminal.svg").size(g).flex_none().text_color(t.dim);
+  return div()
+    .id(id)
+    .absolute()
+    .top(-PEEK * d)
+    .left(INSET * d)
+    .w(size.w - 2 * INSET * d)
+    .h(size.h)
+    .rounded(5)
+    .border_1()
+    .border_color(depth === 0 ? "#ffffff1a" : "#ffffff40")
+    .bg(prog?.tile ?? t.raised)
+    .opacity(hidden ? 0 : 1)
+    .flex()
+    .items_center()
+    .justify_center()
+    .overflow_hidden()
+    .transition("top", SLIDE)
+    .transition("left", SLIDE)
+    .transition("width", SLIDE)
+    .transition("opacity", SLIDE)
+    .child(glyph);
+}
+
+// `panes`: front first. Cards past DECK are kept, invisible, behind the last one,
+// so a pane coming back into the deck slides in rather than appearing. Card ids
+// carry the deck's key: a pane's card in an open pane list is another element
+// from its card in the tab's deck, and the two must not share motion.
+// A status dot on a deck's top-right corner: working (pulsing), blocked, done;
+// nothing when idle. `ring` is the row's background, a cutout around the dot.
+function statusDot(t, status, ring) {
+  if (!status || status === "idle" || !t[status]) return null;
+  return div()
+    .absolute()
+    .top(-3)
+    .right(-3)
+    .size(10)
+    .rounded_full()
+    .border_2()
+    .border_color(ring)
+    .bg(t[status])
+    .when(status === "working", (el) => el.loop("opacity", { from: 0.35, to: 1, period: 1400 }));
+}
+
+// `status` shows as a dot on the front card's top-right corner.
+// `solo`: only the front card stays (its tab's panes are open under it); the
+// others fade out behind it and come back when it folds.
+function deck(key, panes, t, size = TAB_CARD, status = null, ring = t.chrome, solo = false) {
+  const kept = panes.slice(0, DECK + 2);
+  const shown = solo ? 1 : Math.min(panes.length, DECK);
+  const dot = statusDot(t, status, ring);
+  return div()
+    .id(`deck-${key}`)
+    .relative()
+    // Half the peeks' height down, so the deck as a whole sits in the middle.
+    .top((PEEK * (shown - 1)) / 2)
+    .transition("top", SLIDE)
+    .w(size.w)
+    .h(size.h)
+    .flex_none()
+    // Back to front: a later child is drawn on top.
+    .children(kept.map((p, i) => card(`card-${key}-${p.pane}`, p.program, i, t, size, solo && i > 0)).reverse())
+    // Drawn last: over every card.
+    .when(Boolean(dot), (el) => el.child(dot));
+}
+
+// A machine's or space's fold arrow, shown on hover. It looks like the + beside it
+// (a hover background, brighter); the click is its row's, which folds.
+function foldButton(id, folded, t) {
+  return div().id(id).flex_none().h(16).px(3).flex().items_center().rounded(4).text_color(t.dim)
+    .hover(s => s.bg(t.hover).text_color(t.foreground))
+    .tooltip(folded ? "Expand" : "Collapse")
+    .child(svg(`mods/workspace-chrome/chevron-${folded ? "right" : "down"}.svg`).size(11));
+}
+
 // Working: a spinner; blocked: "Needs you"; done: a dot; idle: a ring.
 function agentStatus(t, status) {
   if (status === "working") return svg("mods/workspace-chrome/spinner.svg").size(12).mx(1).flex_none().text_color(t.working).spin(900);
@@ -179,6 +286,9 @@ export default class Spaces extends View {
     // Each tab's focused pane, kept across restarts.
     try { this.lastFocus = JSON.parse(localStorage.getItem("tabs.focus") ?? "{}"); } catch { this.lastFocus = {}; }
     if (!this.lastFocus || typeof this.lastFocus !== "object" || Array.isArray(this.lastFocus)) this.lastFocus = {};
+    // tab -> its panes, most recently focused first (the deck's order).
+    try { this.focusOrder = JSON.parse(localStorage.getItem("tabs.focus-order") ?? "{}"); } catch { this.focusOrder = {}; }
+    if (!this.focusOrder || typeof this.focusOrder !== "object" || Array.isArray(this.focusOrder)) this.focusOrder = {};
     // Spaces whose tabs are folded away.
     try { this.spaceFolded = new Set(JSON.parse(localStorage.getItem("spaces.folded") ?? "[]")); } catch { this.spaceFolded = new Set(); }
     this.refreshMachines(cx);
@@ -433,7 +543,7 @@ export default class Spaces extends View {
   grouped(t, collapsed) {
     const rows = this.ordered();
     // A space's row, then its agents' rows (not on the rail).
-    const draw = (r) => (collapsed ? [this.compact(r, t)] : [this.row(r, t), ...this.tabRows(r.w, t)]);
+    const draw = (r) => (collapsed ? [this.compact(r, t)] : [this.row(r, t), ...this.tabRows(r.w, t, r.tree ? TREE_STEP : 0)]);
     // Rows drawn, and where the active space's row lands among them.
     const flat = (rs) => {
       const items = [];
@@ -484,7 +594,7 @@ export default class Spaces extends View {
             cx.notify();
           }))
         .when(collapsed, el => el.mt(4).w(RAIL_CELL).justify_center().rounded(6).tooltip(login ? `${m} needs a login: run ${login}. Click for Copy.` : m ? `${m} · ${connected ? "connected" : (machine?.state ?? "asleep").replace(/_/g, " ")}` : "This computer"))
-        .cursor_pointer().hover(s => s.bg(t.hover))
+        .hover(s => s.bg(t.hover))
         .on_click((_e, cx) => {
           if (collapsed && login) { run("app.settings", { section: "machines" }); return; }
           folded ? this.folded.delete(m) : this.folded.add(m);
@@ -510,7 +620,7 @@ export default class Spaces extends View {
           .when(over && connected, el => el.child(div().id(`machine-add-${m ?? "local"}`).flex_none().px(4).rounded(4).hover(s => s.bg(t.hover).text_color(t.foreground))
             .tooltip("New space")
             .on_click((_e, cx) => { cx.stop_propagation(); run("space.new", { machine: m ?? "" }); }).child("+")))
-          .when(over, el => el.child(svg(`mods/workspace-chrome/chevron-${folded ? "right" : "down"}.svg`).size(11).flex_none()))
+          .when(over, el => el.child(foldButton(`machine-fold-${m ?? "local"}`, folded, t)))
           .child(div().size(6).mx(2).rounded(3).flex_none().bg(connected ? t.ansi2 : t.dim)));
       const empty = h_flex().id(`machine-new-${m ?? "local"}`).h(28).flex_none().px(collapsed ? 0 : 8).gap(7).items_center().rounded(7)
         .text_size(12).text_color(t.dim).hover(s => s.bg(t.hover).text_color(t.foreground))
@@ -629,7 +739,8 @@ export default class Spaces extends View {
         h_flex()
           .gap(9)
           .items_center()
-          .when(Boolean(tree), el => el.pl(22).child(svg("mods/workspace-chrome/branch.svg").size(13).flex_none().text_color(t.dim)))
+          // A worktree's branch icon lines up with its repo's tab cards (this row has its own 8px).
+          .when(Boolean(tree), el => el.pl(TAB_INDENT - 8).child(svg("mods/workspace-chrome/branch.svg").size(13).flex_none().text_color(t.dim)))
           .child(div().flex_initial().min_w(SIDE_MIN).truncate().text_size(12).text_color(t.dim).child(w.name))
           .child(g ? this.gitTail(g, tree, w.name, t) : div().flex_1())
           .when(folded, el => el
@@ -641,7 +752,7 @@ export default class Spaces extends View {
             .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
             .on_click((_e, cx) => { cx.stop_propagation(); run("tab.new", { space: w.id }); })
             .child("+")))
-          .when(hovered, el => el.child(svg(`mods/workspace-chrome/chevron-${folded ? "right" : "down"}.svg`).size(11).flex_none().text_color(t.dim))),
+          .when(hovered, el => el.child(foldButton(`space-fold-${w.id}`, folded, t))),
       );
   }
 
@@ -677,11 +788,22 @@ export default class Spaces extends View {
         this.lastFocus[p.tab] = p.pane;
         moved = true;
       }
+      const order = this.focusOrder[p.tab] ?? [];
+      if (p.focused && order[0] !== p.pane) {
+        this.focusOrder[p.tab] = [p.pane, ...order.filter((id) => id !== p.pane)];
+        moved = true;
+      }
     }
     if (moved) {
       const tabs = new Set(ps.map((p) => p.tab));
+      const alive = new Set(ps.map((p) => p.pane));
       for (const k of Object.keys(this.lastFocus)) if (!tabs.has(k)) delete this.lastFocus[k];
+      for (const k of Object.keys(this.focusOrder)) {
+        if (!tabs.has(k)) delete this.focusOrder[k];
+        else this.focusOrder[k] = this.focusOrder[k].filter((id) => alive.has(id));
+      }
       localStorage.setItem("tabs.focus", JSON.stringify(this.lastFocus));
+      localStorage.setItem("tabs.focus-order", JSON.stringify(this.focusOrder));
     }
     const agentsByTab = new Map();
     for (const a of list) {
@@ -706,50 +828,72 @@ export default class Spaces extends View {
     return { label, where };
   }
 
-  // A split tab's open panes stay open while the pointer is on its ⊞ chip or on
-  // the panes themselves, and fold shortly after it leaves both: moving along
-  // the tab row away from the chip folds them, moving down into them doesn't.
-  foldLater(tab, cx) {
-    cx.timer.after(FOLD_MS, (cx) => {
-      if (this.expanded !== tab.id || this.onChip === tab.id || this.onList === tab.id) return;
-      this.expanded = null;
-      cx?.notify();
-    });
+  // A split tab's panes open once the pointer rests on its row, and stay open
+  // while it is on the row or the panes under it (one hover area, so moving down
+  // into them keeps them open); they fold shortly after it leaves both.
+  hoverGroup(tab, over, cx) {
+    this.onGroup = over ? tab.id : this.onGroup === tab.id ? null : this.onGroup;
+    if (over) {
+      if (this.expanded === tab.id) return;
+      cx.timer.after(EXPAND_MS, (cx) => {
+        if (this.onGroup !== tab.id) return;
+        this.expanded = tab.id;
+        cx?.notify();
+      });
+    } else {
+      cx.timer.after(FOLD_MS, (cx) => {
+        if (this.expanded !== tab.id || this.onGroup === tab.id) return;
+        this.expanded = null;
+        cx?.notify();
+      });
+    }
   }
 
-  // One pane of an open split tab: icon, label, folder for a shell, its status.
+  // A pane picked from an open tab's list trades places with the front card: it
+  // goes to the front, the front pane takes its place in the list, the rest stay.
+  // (Focus moved any other way puts the pane in front and keeps the others in
+  // order of recent focus.) Set before the focus arrives, so nothing jumps.
+  swapIn(tab, p, cards) {
+    const order = cards.map((c) => c.pane);
+    const at = order.indexOf(p.pane);
+    if (at > 0) [order[0], order[at]] = [order[at], order[0]];
+    this.focusOrder[tab.id] = order;
+    this.lastFocus[tab.id] = p.pane;
+    localStorage.setItem("tabs.focus", JSON.stringify(this.lastFocus));
+    localStorage.setItem("tabs.focus-order", JSON.stringify(this.focusOrder));
+    run("pane.focus", { pane: p.pane });
+  }
+
+  // One pane of an open split tab: its card with its status dot, label, folder for a shell.
   // The tab's focused pane is marked. Click to go to it.
-  paneRow(tab, p, t) {
+  paneRow(tab, p, t, cards, depth = 0) {
     const { label, where } = this.paneLabel(tab, p, true);
-    const pic = programIcon(p.program, 13, t.foreground);
     const focused = p.pane === this.lastFocus[tab.id];
     return h_flex()
       .id(`pane-${p.pane}`)
-      .pl(40)
+      .pl(PANE_INDENT + depth)
       .pr(8)
-      .h(24)
+      .h(PANE_ROW)
       .flex_none()
       .gap(7)
       .items_center()
       .rounded(8)
       .text_size(12)
-      .cursor_pointer()
       .hover((s) => s.bg(t.hover))
-      .on_click(() => run("pane.focus", { pane: p.pane }))
-      .when(Boolean(pic), (el) => el.child(pic))
-      .when(!pic, (el) => el.child(svg("mods/workspace-chrome/terminal.svg").size(13).flex_none().text_color(t.dim)))
+      .on_click(() => this.swapIn(tab, p, cards))
+      .child(deck(`pane-${p.pane}`, [p], t, PANE_CARD, p.status))
       .child(h_flex().flex_1().min_w(0).gap(6).items_center()
         .child(div().min_w(0).flex_initial().truncate().text_color(focused ? t.foreground : t.muted).when(focused, (el) => el.font_medium()).child(label))
-        .when(Boolean(where), (el) => el.child(div().min_w(0).flex_1().truncate().text_size(11).text_color(t.dim).child(where))))
-      .when(Boolean(p.status), (el) => el.child(agentStatus(t, p.status)));
+        .when(Boolean(where), (el) => el.child(div().min_w(0).flex_1().truncate().text_size(11).text_color(t.dim).child(where))));
   }
 
   // A space's tabs, one row each, showing the tab's focused pane (else its lead):
-  // icon, label, folder for a shell, time since its last change, that pane's
-  // status. A split tab has a ⊞ chip, coloured when another of its panes needs
-  // you; the pointer on it opens the tab's panes under it. Click to
-  // show the tab; hovered, an × closes it.
-  tabRows(w, t) {
+  // its deck of panes with the tab's most urgent status as a dot, label, folder
+  // for a shell, time since its last change. Resting the pointer on a split tab
+  // opens it: its deck folds down to the front card and its other panes are listed under it.
+  // Click to show the tab; hovered, an × closes it.
+  // `depth`: how much further in this space's rows sit (a worktree's: TREE_STEP).
+  tabRows(w, t, depth = 0) {
     if (this.spaceFolded.has(w.id)) return [];
     const info = this.tabInfo;
     return (w.tabs ?? []).map((tab) => {
@@ -760,25 +904,26 @@ export default class Spaces extends View {
       this.tabOrder.push(tab.id);
       const { label, where } = this.paneLabel(tab, shown, many);
       const on = w.active && tab.active;
-      const loud = on || shown?.status === "blocked" || shown?.status === "done";
-      const pic = programIcon(shown?.program, 14, t.foreground);
-      const status = shown?.status ?? null;
-      const others = ps.filter((p) => p !== shown).map((p) => p.status);
-      const nudge = others.includes("blocked") ? "blocked" : others.includes("done") ? "done" : null;
+      const loud = on || tab.status === "blocked" || tab.status === "done";
+      // The deck: the shown pane, then the rest by recent focus, then in tab order.
+      const rank = (p) => { const i = (this.focusOrder[tab.id] ?? []).indexOf(p.pane); return i < 0 ? Infinity : i; };
+      const cards = shown ? [shown, ...ps.filter((p) => p !== shown).sort((a, b) => rank(a) - rank(b))] : ps;
+      // Opened, the row stands for the front card alone and the rest are listed
+      // under it, in the deck's order: as if dealt out of it.
+      const rest = cards.slice(1);
       const when = (shown?.terminal && this.changed[shown.terminal]?.at) || tab.changed_at;
       const hovered = this.hoverTab === tab.id;
       const open = many && this.expanded === tab.id;
       const row = h_flex()
         .id(`tab-${tab.id}`)
-        .pl(20)
+        .pl(TAB_INDENT + depth)
         .pr(8)
-        .h(26)
+        .h(TAB_ROW)
         .flex_none()
         .gap(7)
         .items_center()
         .rounded(8)
         .text_size(13)
-        .cursor_pointer()
         .when(on, (el) => el.bg(t.selected))
         .when(!on, (el) => el.hover((s) => s.bg(t.hover)))
         .on_hover((over, cx) => {
@@ -788,49 +933,36 @@ export default class Spaces extends View {
         })
         .on_click(() => run("tab.select", { id: tab.id }))
         .on_mouse_down("right", () => openOverlay({ mod: "menu", kind: "popup", width: 200, height: 260, props: { tab: "tab", target: { id: tab.id } } }))
-        .when(Boolean(pic), (el) => el.child(pic))
-        .when(!pic, (el) => el.child(svg("mods/workspace-chrome/terminal.svg").size(14).flex_none().text_color(t.dim)))
+        // Its dot: the tab's most urgent status, whichever pane it comes from.
+        .child(deck(tab.id, cards, t, TAB_CARD, tab.status, on ? t.selected : t.chrome, open))
         .child(h_flex().flex_1().min_w(0).gap(6).items_center()
           .child(div().min_w(0).flex_initial().truncate().text_color(loud ? t.foreground : t.muted).when(on, (el) => el.font_medium()).child(label))
           .when(Boolean(where), (el) => el.child(div().min_w(0).flex_1().truncate().text_size(11.5).text_color(t.dim).child(where))))
-        .when(many, (el) => el.child(h_flex().id(`tab-panes-${tab.id}`).flex_none().gap(3).px(4).h(16).items_center().rounded(4)
-          .border_1().border_color(nudge ? t[nudge] : open ? t.accent : t.border).text_size(10.5).text_color(nudge ? t[nudge] : open ? t.foreground : t.dim)
-          .when(Boolean(nudge), (el) => el.bg(t[nudge] + "26"))
-          .on_hover((over, cx) => {
-            this.onChip = over ? tab.id : this.onChip === tab.id ? null : this.onChip;
-            if (!over) return this.foldLater(tab, cx);
-            if (this.expanded === tab.id) return;
-            cx.timer.after(EXPAND_MS, (cx) => {
-              if (this.onChip !== tab.id) return;
-              this.expanded = tab.id;
-              cx?.notify();
-            });
-          })
-          .child(svg("mods/workspace-chrome/layers.svg").size(10))
-          .child(String(ps.length))))
-        // The time and, on hover, the × share one fixed slot, so nothing left of it
-        // (the ⊞ chip) moves when the pointer comes onto the row.
+        // The time and, on hover, the × share one fixed slot, so the label keeps
+        // its width when the pointer comes onto the row.
         .child(h_flex().w(26).flex_none().justify_end().items_center()
           .when(hovered, (el) => el.child(div().id(`tab-close-${tab.id}`).flex_none().p(2).rounded(4).text_color(t.dim)
             .hover((s) => s.bg(t.hover).text_color(t.foreground))
             .tooltip("Close tab")
             .on_click((_e, cx) => { cx.stop_propagation(); run("tab.close", { id: tab.id }); })
             .child(svg("mods/workspace-chrome/x.svg").size(12))))
-          .when(!hovered && Boolean(when), (el) => el.child(div().flex_none().text_size(11).text_color(t.dim).child(duration(info.now - when)))))
-        .when(Boolean(status), (el) => el.child(agentStatus(t, status)));
+          .when(!hovered && Boolean(when), (el) => el.child(div().flex_none().text_size(11).text_color(t.dim).child(duration(info.now - when)))));
       if (!many) return row;
       return v_flex()
         .id(`tab-group-${tab.id}`)
         .flex_none()
+        .on_hover((over, cx) => this.hoverGroup(tab, over, cx))
         .child(row)
-        .when(open, (el) => el.child(v_flex()
+        // Always there, 0 high when folded, so opening and folding slide (natively).
+        .child(v_flex()
           .id(`tab-pane-list-${tab.id}`)
           .flex_none()
-          .on_hover((over, cx) => {
-            this.onList = over ? tab.id : this.onList === tab.id ? null : this.onList;
-            if (!over) this.foldLater(tab, cx);
-          })
-          .children(ps.map((p) => this.paneRow(tab, p, t)))));
+          .overflow_hidden()
+          .h(open ? rest.length * PANE_ROW : 0)
+          .opacity(open ? 1 : 0)
+          .transition("height", UNFOLD)
+          .transition("opacity", UNFOLD)
+          .children(rest.map((p) => this.paneRow(tab, p, t, cards, depth))));
     });
   }
 
