@@ -95,6 +95,8 @@ Herdr's shipped mod names. A new feature goes into its region's mod, or a new
   "fix" it back to the original.
 - `ctrl-a` prefix, no visible popup. Bindings are `BINDINGS` in `main.js`;
   the openers are the `ctrl-a` entries in `keys.json`.
+- `?` lists the bindings in a dialog, like tmux's list-keys (the same mod with
+  props `{list: true}`; rows come from `BINDINGS`); any key closes it.
 - `ctrl-j` / `ctrl-k` walk the sidebar's tabs top to bottom across spaces and
   machines (shared `sidebar.tabs` from `leonasdev-sidebar`), wrapping around.
 - `h` / `j` / `k` / `l` end a zoom before moving, like tmux's select-pane
