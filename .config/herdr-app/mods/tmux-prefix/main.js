@@ -1,8 +1,11 @@
 import { View, div } from "gpui-kit";
-import { closeOverlay, focused, hc, nextCommand, panes, props, run, shared, spaces } from "herdr";
+import { h_flex, v_flex } from "gpui-base";
+import { closeOverlay, focused, hc, nextCommand, openOverlay, panes, props, run, shared, spaces, theme } from "herdr";
 
 // Ctrl+A, then a key. Nothing is drawn: the overlay is an invisible 1×1 popup
 // (mod.json: frame "none") that only exists to catch the next key.
+// Ctrl+A ? opens another copy with props {list: true} as a dialog: the key
+// bindings, like tmux's list-keys; any key closes it.
 // Each binding is [key, label, command, args, repeatable]; command can also be a
 // function that does the work itself. Only repeatable
 // actions start a timer: the first key after Ctrl+A can take as long as you like.
@@ -25,6 +28,7 @@ const BINDINGS = [
   ["ctrl-k", "Previous tab in the sidebar", "tab.select", () => ({ id: sidebarTab(-1) }), true],
   ["m", "Zoom pane", "pane.zoom"],
   ["enter", "Copy mode", "mod.open", { name: "copy-mode" }],
+  ["?", "List key bindings", () => openList()],
   ...Array.from({ length: 10 }, (_, i) => [String(i), `Tab ${i === 0 ? 10 : i}`, "tab.select", { index: i === 0 ? 10 : i }]),
 ];
 
@@ -59,6 +63,28 @@ function currentMachine() {
   return spaces().find((s) => s.id === id)?.machine ?? null;
 }
 
+// A BINDINGS key as tmux writes it: C-j, Enter.
+function keyLabel(key) {
+  if (key.startsWith("ctrl-")) return `C-${key.slice(5)}`;
+  return key.length > 1 ? key[0].toUpperCase() + key.slice(1) : key;
+}
+
+// The list's rows: the prefix itself, then BINDINGS with the digits as one row.
+function listRows() {
+  const rows = [["C-a", "Send C-a to the program", false]];
+  for (const [key, label, , , repeatable] of BINDINGS) {
+    if (/^\d$/.test(key)) continue;
+    rows.push([keyLabel(key), label, repeatable]);
+  }
+  rows.push(["0–9", "Tab 1–10 (0 is 10)", false]);
+  return rows;
+}
+
+// A dialog needs its size: 22px rows under a title, with 14px padding.
+function openList() {
+  openOverlay({ mod: "tmux-prefix", props: { list: true }, kind: "dialog", width: 380, height: listRows().length * 22 + 56 });
+}
+
 function forwardKey(e, key) {
   if (["enter", "tab", "backspace", "left", "right", "up", "down", "space"].includes(e.key)) return e.key;
   if (key === " ") return "space";
@@ -71,6 +97,8 @@ export default class TmuxPrefix extends View {
   init(_props, cx) {
     this.handle = cx.focus_handle();
     this.handle.focus();
+    this.list = Boolean(props()?.list);
+    if (this.list) return;
     this.repeat = false;
     this.generation = 0;
     // The mod-specific key binding beats the global opener while we're open.
@@ -121,6 +149,7 @@ export default class TmuxPrefix extends View {
 
   key(e, cx) {
     cx.stop_propagation();
+    if (this.list) return this.dismiss();
     const m = e.modifiers;
     if (e.key === "escape") return this.dismiss();
     if (m.control && e.key === "a") return this.prefix(cx);
@@ -151,8 +180,24 @@ export default class TmuxPrefix extends View {
   }
 
   render() {
+    if (this.list) return this.renderList();
     return div().id("tmux-prefix").track_focus(this.handle)
       .on_key_down((e, cx) => this.key(e, cx))
       .w(1).h(1);
+  }
+
+  renderList() {
+    const t = theme();
+    return v_flex().id("tmux-prefix-list").track_focus(this.handle)
+      .on_key_down((e, cx) => this.key(e, cx))
+      .size_full().p(14).gap(10).bg(t.popover).text_color(t.foreground).text_size(12)
+      .child(h_flex().justify_between()
+        .child(div().font_semibold().child("Ctrl+A key bindings"))
+        .child(div().text_color(t.dim).child("any key closes")))
+      .child(v_flex().children(listRows().map(([key, label, repeatable]) =>
+        h_flex().h(22).items_center().gap(12)
+          .child(div().w(44).flex_none().font_semibold().text_color(t.accent).child(key))
+          .child(div().flex_1().truncate().child(label))
+          .when(repeatable, (el) => el.child(div().flex_none().text_color(t.dim).child("repeat"))))));
   }
 }
