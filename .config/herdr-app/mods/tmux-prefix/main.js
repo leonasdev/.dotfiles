@@ -1,9 +1,10 @@
 import { View, div } from "gpui-kit";
-import { closeOverlay, focused, hc, nextCommand, props, run, shared, spaces } from "herdr";
+import { closeOverlay, focused, hc, nextCommand, panes, props, run, shared, spaces } from "herdr";
 
 // Ctrl+A, then a key. Nothing is drawn: the overlay is an invisible 1×1 popup
 // (mod.json: frame "none") that only exists to catch the next key.
-// Each binding is [key, label, command, args, repeatable]. Only repeatable
+// Each binding is [key, label, command, args, repeatable]; command can also be a
+// function that does the work itself. Only repeatable
 // actions start a timer: the first key after Ctrl+A can take as long as you like.
 const REPEAT_MS = 500;
 const BINDINGS = [
@@ -15,10 +16,10 @@ const BINDINGS = [
   ["x", "Close pane", "pane.close"],
   ["n", "Next tab", "tab.next"],
   ["p", "Previous tab", "tab.prev"],
-  ["h", "Focus left", "pane.go", { direction: "left" }],
-  ["j", "Focus down", "pane.go", { direction: "down" }],
-  ["k", "Focus up", "pane.go", { direction: "up" }],
-  ["l", "Focus right", "pane.go", { direction: "right" }],
+  ["h", "Focus left", () => goPane("left")],
+  ["j", "Focus down", () => goPane("down")],
+  ["k", "Focus up", () => goPane("up")],
+  ["l", "Focus right", () => goPane("right")],
   // Down / up the sidebar's tabs, across spaces and machines.
   ["ctrl-j", "Next tab in the sidebar", "tab.select", () => ({ id: sidebarTab(1) }), true],
   ["ctrl-k", "Previous tab in the sidebar", "tab.select", () => ({ id: sidebarTab(-1) }), true],
@@ -39,6 +40,17 @@ function sidebarTab(step) {
   const at = order.indexOf(focused()?.tab);
   if (at < 0) return order[0];
   return order[(at + step + order.length) % order.length];
+}
+
+// Like tmux's select-pane: moving to another pane ends the zoom. Move first:
+// right after an unzoom, pane.go still sees the zoomed layout (one pane, no
+// neighbours) and goes nowhere. Moving while zoomed takes the zoom along, so
+// pane.zoom on the now-focused pane then ends it.
+function goPane(direction) {
+  const tab = focused()?.tab;
+  const zoomed = tab && panes().some((p) => p.tab === tab && p.zoomed);
+  run("pane.go", { direction });
+  if (zoomed) run("pane.zoom");
 }
 
 function currentMachine() {
@@ -126,7 +138,8 @@ export default class TmuxPrefix extends View {
     }
     const [, , command, args = {}, repeatable = false] = binding;
     if (!repeatable) this.dismiss();
-    run(command, typeof args === "function" ? args() : args);
+    if (typeof command === "function") command();
+    else run(command, typeof args === "function" ? args() : args);
     if (repeatable) {
       this.repeat = true;
       const generation = ++this.generation;
