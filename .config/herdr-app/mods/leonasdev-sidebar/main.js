@@ -1198,9 +1198,18 @@ export default class Spaces extends View {
         .child(div().id("space-new").size(26).flex_none().flex().items_center().justify_center().rounded(6).hover(s => s.bg(t.hover).text_color(t.foreground))
           .on_click(() => run("space.new")).child(svg("mods/workspace-chrome/plus.svg").size(14)))))
       .when(!collapsed, el => el.pt(6))
-      .child(v_flex().flex_1().min_h(0).px(collapsed ? 0 : 8).pb(14).overflow_y_scrollbar().mode("always").track_scroll(this.scroll)
+      // An id keeps the scroll area's own state (its scrollbar's drag) from frame to
+      // frame; without one the bar can't be dragged (as Herdr's own lists have it).
+      .child(v_flex().id("sidebar-list").flex_1().min_h(0).px(collapsed ? 0 : 8).pb(14).overflow_y_scrollbar().mode("always").track_scroll(this.scroll)
         // A block above (another mod's) growing, or the window resizing, shrinks this list and can push the active space out.
-        .on_size_change((_size, cx) => { if (this.activeAt >= 0) { this.scroll.scroll_to_item(this.activeAt); cx.notify(); } })
+        // Herdr also reports the size when it hasn't changed: only a real change counts,
+        // or a list scrolled away from the active space would be pulled back to it.
+        .on_size_change((size, cx) => {
+          const same = this.listSize && this.listSize.width === size.width && this.listSize.height === size.height;
+          if (same) return;
+          this.listSize = { width: size.width, height: size.height };
+          if (this.activeAt >= 0) { this.scroll.scroll_to_item(this.activeAt); cx.notify(); }
+        })
         .on_mouse_up("left", (_e, cx) => { this.pressed = null; cx.notify(); })
         .children(list));
   }
