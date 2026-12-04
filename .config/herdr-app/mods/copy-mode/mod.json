@@ -1,5 +1,10 @@
 {
   "place": "none",
   "title": "Copy mode",
-  "overlay": { "kind": "popup", "at": "top", "offset": 0, "width": 1, "height": 1, "frame": "none" }
+  "overlay": {
+    "kind": "window",
+    "width": 1,
+    "height": 1,
+    "frame": "none"
+  }
 }

@@ -43,6 +43,16 @@ export default class WorkspaceStatus extends View {
       .child("COPY");
   }
 
+  // copy-mode's search prompt ("/text", as in tmux's status line), which match
+  // the cursor is on ("/text  3/12"), or why a search failed.
+  copyPrompt(t) {
+    const copy = shared("copy-mode");
+    if (copy?.prompt != null) return div().flex_none().text_color(t.foreground).child(`${copy.prompt}▏`);
+    if (copy?.message) return div().flex_none().text_color(t.blocked).child(copy.message);
+    if (copy?.found) return div().flex_none().text_color(t.foreground).child(copy.found);
+    return null;
+  }
+
   render() {
     const t = theme();
     const space = spaces().find(s => s.active);
@@ -50,9 +60,11 @@ export default class WorkspaceStatus extends View {
     const needs = list.filter(a => a.status === "blocked").length;
     const zoom = this.zoomChip(t);
     const copy = this.copyChip(t);
+    const prompt = this.copyPrompt(t);
     const label = (icon, text) => h_flex().gap(6).items_center().child(svg(`mods/workspace-chrome/${icon}.svg`).size(13)).child(text);
     return h_flex().size_full().px(14).gap(16).items_center().bg(t.chrome).border_t(1).border_color(t.border).text_size(11.8).text_color(t.muted)
       .when(Boolean(copy), el => el.child(copy))
+      .when(Boolean(prompt), el => el.child(prompt))
       .when(Boolean(zoom), el => el.child(zoom))
       .when(Boolean(space?.branch), el => el.child(label("branch", space.branch)))
       .child(h_flex().gap(6).items_center().child(div().size(6).rounded(3).bg(t.dim)).child(`${list.length} ${list.length === 1 ? "agent" : "agents"}`)
