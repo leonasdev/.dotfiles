@@ -143,6 +143,10 @@ Herdr's shipped mod names. A new feature goes into its region's mod, or a new
     panes are 12px further in.
   - Publishes the listed tab ids as shared `sidebar.tabs` and the agent order
     (`setAgentOrder`) in tree order.
+  - The list's scroll area has an id (`sidebar-list`): without one its
+    scrollbar can't be dragged. Herdr reports its size now and then without a
+    change: only a real change brings the active space back into view, or a
+    list scrolled away from it bounces back.
 - `mods/leonasdev-titlebar/` (new): a thin bar with "machine / space / tab"
   (the machine with its server / monitor icon) and the window buttons; its
   block is `window_drag`. It stands in for main's tab bar on the sidebar:
