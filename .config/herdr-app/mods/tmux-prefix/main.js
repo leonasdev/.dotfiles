@@ -1,6 +1,6 @@
 import { View, div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { closeOverlay, focused, nextCommand, openOverlay, panes, props, run, shared, spaces, theme } from "herdr";
+import { closeOverlay, focused, layout, nextCommand, openOverlay, panes, props, run, shared, spaces, theme } from "herdr";
 
 // Ctrl+A, then a key. Nothing is drawn: the overlay is an invisible 1×1 popup
 // (mod.json: frame "none") that only exists to catch the next key.
@@ -11,7 +11,7 @@ import { closeOverlay, focused, nextCommand, openOverlay, panes, props, run, sha
 // actions start a timer: the first key after Ctrl+A can take as long as you like.
 const REPEAT_MS = 500;
 const BINDINGS = [
-  ["c", "New tab", "tab.new"],
+  ["c", "New tab", () => newTab()],
   // args can be a function, evaluated at the key press: on the focused space's machine.
   ["ctrl-c", "New space", "space.new", () => ({ machine: currentMachine() ?? "" })],
   ["'", "Split right", "pane.split", { direction: "right" }],
@@ -26,6 +26,9 @@ const BINDINGS = [
   // Down / up the sidebar's tabs, across spaces and machines.
   ["ctrl-j", "Next tab in the sidebar", "tab.select", () => ({ id: sidebarTab(1) }), true],
   ["ctrl-k", "Previous tab in the sidebar", "tab.select", () => ({ id: sidebarTab(-1) }), true],
+  // The shown tab one place up / down in its space (no wrapping).
+  ["ctrl-up", "Move tab up", () => moveTab(-1), {}, true],
+  ["ctrl-down", "Move tab down", () => moveTab(1), {}, true],
   ["m", "Zoom pane", "pane.zoom"],
   ["enter", "Copy mode", "mod.open", { name: "copy-mode" }],
   ["?", "List key bindings", () => openList()],
@@ -58,6 +61,36 @@ function goPane(direction) {
   if (zoomed) run("pane.zoom");
 }
 
+// Like tmux's new-window: the new tab goes last in its space, not after the shown
+// one (where tab.new puts it). tab.new shows the new tab at once, so tab.move with
+// no id moves it.
+function newTab() {
+  const space = spaces().find((s) => s.id === focused()?.space);
+  run("tab.new");
+  if (space) run("tab.move", { index: (space.tabs?.length ?? 0) + 1 });
+}
+
+// leonasdev-sidebar, when it shows, makes the move itself so the rows slide there
+// (as a mouse drag does); otherwise the move is just made.
+function moveTab(step) {
+  if (shows(layout(), "leonasdev-sidebar")) {
+    run(`leonasdev-sidebar.tab-${step < 0 ? "up" : "down"}`);
+    return;
+  }
+  const id = focused()?.tab;
+  const tabs = spaces().find((s) => (s.tabs ?? []).some((c) => c.id === id))?.tabs ?? [];
+  const from = tabs.findIndex((c) => c.id === id);
+  const to = Math.max(0, Math.min(tabs.length - 1, from + step));
+  if (from >= 0 && to !== from) run("tab.move", { id, index: to + 1 });
+}
+
+// Whether a block in the layout shows `mod` (no hidden node on the way).
+function shows(node, mod) {
+  if (!node || node.hidden) return false;
+  if (node.content?.mod === mod) return true;
+  return (node.children ?? []).some((child) => shows(child, mod));
+}
+
 function currentMachine() {
   const id = focused()?.space;
   return spaces().find((s) => s.id === id)?.machine ?? null;
@@ -65,7 +98,7 @@ function currentMachine() {
 
 // A BINDINGS key as tmux writes it: C-j, Enter.
 function keyLabel(key) {
-  if (key.startsWith("ctrl-")) return `C-${key.slice(5)}`;
+  if (key.startsWith("ctrl-")) return `C-${keyLabel(key.slice(5))}`;
   return key.length > 1 ? key[0].toUpperCase() + key.slice(1) : key;
 }
 
