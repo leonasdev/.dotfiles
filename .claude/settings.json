@@ -69,6 +69,7 @@
   "idleCompaction": false,
   "switchModelsOnFlag": true,
   "autoScrollEnabled": true,
+  "wheelScrollAccelerationEnabled": false,
   "remoteControlAtStartup": false,
   "inputNeededNotifEnabled": false,
   "agentPushNotifEnabled": false
