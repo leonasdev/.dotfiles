@@ -1,6 +1,6 @@
 import { View, div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { closeOverlay, focused, hc, nextCommand, openOverlay, panes, props, run, shared, spaces, theme } from "herdr";
+import { closeOverlay, focused, nextCommand, openOverlay, panes, props, run, shared, spaces, theme } from "herdr";
 
 // Ctrl+A, then a key. Nothing is drawn: the overlay is an invisible 1×1 popup
 // (mod.json: frame "none") that only exists to catch the next key.
@@ -85,11 +85,12 @@ function openList() {
   openOverlay({ mod: "tmux-prefix", props: { list: true }, kind: "dialog", width: 380, height: listRows().length * 22 + 56 });
 }
 
+// A key typed in a repeat window, in keys.json syntax for terminal.send_key.
 function forwardKey(e, key) {
   if (["enter", "tab", "backspace", "left", "right", "up", "down", "space"].includes(e.key)) return e.key;
   if (key === " ") return "space";
-  if (/^[A-Z]$/.test(key)) return `shift+${key.toLowerCase()}`;
-  if (key.length === 1 && "abcdefghijklmnopqrstuvwxyz0123456789`\\[],=-.';/".includes(key)) return key === "\\" ? "backslash" : key;
+  if (/^[A-Z]$/.test(key)) return `shift-${key.toLowerCase()}`;
+  if (key.length === 1 && "abcdefghijklmnopqrstuvwxyz0123456789`\\[],=-.';/".includes(key)) return key;
   return null;
 }
 
@@ -114,21 +115,17 @@ export default class TmuxPrefix extends View {
     closeOverlay(props().overlay);
   }
 
-  send(key, cx) {
+  // Types a key into the focused terminal (keys.json syntax), as typing it
+  // would, in the terminal's current keyboard mode.
+  send(key) {
     this.generation++;
     const terminal = focused()?.terminal;
-    if (!terminal) return this.dismiss();
-    // hc starts its subprocess at the call, before closing cancels this view's tasks.
-    const pending = hc(["keys", terminal, key]);
-    cx.spawn(async () => {
-      const result = await pending;
-      if (result.code !== 0) console.log(`tmux-prefix: ${result.stderr}`);
-    });
+    if (terminal) run("terminal.send_key", { terminal, keys: key });
     this.dismiss();
   }
 
-  sendPrefix(cx) {
-    this.send("ctrl+a", cx);
+  sendPrefix() {
+    this.send("ctrl-a");
   }
 
   // Ctrl+A while open. Like tmux: during a repeat window it starts a fresh
@@ -144,7 +141,7 @@ export default class TmuxPrefix extends View {
       this.generation++; // cancels the pending repeat timeout
       return;
     }
-    this.sendPrefix(cx);
+    this.sendPrefix();
   }
 
   key(e, cx) {
@@ -163,7 +160,7 @@ export default class TmuxPrefix extends View {
     const binding = (plain || ctrl) && BINDINGS.find((b) => b[0] === key);
     if (!binding) {
       const forwarded = this.repeat && plain && forwardKey(e, key);
-      if (forwarded) return this.send(forwarded, cx);
+      if (forwarded) return this.send(forwarded);
       return this.dismiss();
     }
     const [, , command, args = {}, repeatable = false] = binding;

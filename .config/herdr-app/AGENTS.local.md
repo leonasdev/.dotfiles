@@ -167,6 +167,9 @@ Herdr's shipped mod names. A new feature goes into its region's mod, or a new
 - `h` / `j` / `k` / `l` end a zoom before moving, like tmux's select-pane
   (`goPane` in `main.js`); `m` zooms.
 - `Enter` opens copy mode (`mod.open` copy-mode).
+- `C-a C-a`, and keys typed in a repeat window, go to the program with
+  `terminal.send_key` (keys.json syntax: `ctrl-a`, `shift-x`, `\`), not
+  `hc keys`, which takes over a second to start here.
 
 ### copy-mode
 
