@@ -143,6 +143,22 @@
       "label": "Tab time",
       "description": "How long ago each tab in the sidebar last changed.",
       "default": true
+    },
+    "helpers": {
+      "kind": "choice",
+      "label": "Helpers",
+      "description": "How a tab's helpers start in the sidebar. Your own folds are kept.",
+      "default": "show",
+      "choices": [
+        {
+          "value": "show",
+          "label": "Show"
+        },
+        {
+          "value": "folded",
+          "label": "Folded"
+        }
+      ]
     }
   },
   "titlebar": "none",

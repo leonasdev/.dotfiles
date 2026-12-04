@@ -8,7 +8,7 @@
 
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle } from "gpui-base";
-import { spaces, machines, panes, agents, run, openOverlay, exec, hc, home, theme, shared, setShared, setAgentOrder, watchFolder, window, layout, layoutOptions, updates, props, checking } from "herdr";
+import { spaces, machines, panes, agents, terminals, run, openOverlay, exec, hc, home, theme, shared, setShared, setAgentOrder, watchFolder, window, layout, layoutOptions, updates, props, checking } from "herdr";
 
 // A split tab opens its panes once the pointer has stayed this long on its row,
 // and folds them this long after the pointer leaves the row and them.
@@ -188,6 +188,14 @@ function programIcon(p, size, color) {
   return p.tint ? svg(p.icon).size(size).flex_none().text_color(color) : image(p.icon).w(size).h(size).flex_none();
 }
 
+// Helpers: terminals an agent started (`hc run`), which have no pane of their own;
+// they belong to their starter's tab and are listed under it, as a tree. The
+// layout's "Helpers" option says whether a tab's start shown or folded; a tab's
+// own fold is kept (localStorage HELPERS_FOLDED); one that needs you always shows.
+const HELPERS_FOLDED = "tabs.helpers-folded";
+const URGENCY = { blocked: 4, done: 3, working: 2, idle: 1 };
+const mostUrgent = (list) => list.reduce((top, s) => (URGENCY[s] ?? 0) > (URGENCY[top] ?? 0) ? s : top, null);
+
 // A tab's icon is a deck of its panes' program tiles, like cards stacked straight
 // behind each other: the shown pane in front, then the others by how recently they
 // had the focus. Each card further back sits PEEK px higher and INSET px narrower
@@ -330,6 +338,9 @@ export default class Spaces extends View {
     // Each tab's focused pane, kept across restarts.
     try { this.lastFocus = JSON.parse(localStorage.getItem("tabs.focus") ?? "{}"); } catch { this.lastFocus = {}; }
     if (!this.lastFocus || typeof this.lastFocus !== "object" || Array.isArray(this.lastFocus)) this.lastFocus = {};
+    // tab -> its helpers folded (true) or shown (false), as I last chose.
+    try { this.helpersFolded = JSON.parse(localStorage.getItem(HELPERS_FOLDED) ?? "{}"); } catch { this.helpersFolded = {}; }
+    if (!this.helpersFolded || typeof this.helpersFolded !== "object" || Array.isArray(this.helpersFolded)) this.helpersFolded = {};
     // tab -> its panes, most recently focused first (the deck's order).
     try { this.focusOrder = JSON.parse(localStorage.getItem("tabs.focus-order") ?? "{}"); } catch { this.focusOrder = {}; }
     if (!this.focusOrder || typeof this.focusOrder !== "object" || Array.isArray(this.focusOrder)) this.focusOrder = {};
@@ -874,7 +885,34 @@ export default class Spaces extends View {
       if (!agentsByTab.has(a.tab)) agentsByTab.set(a.tab, []);
       agentsByTab.get(a.tab).push(a);
     }
-    return { byTab, agentsByTab, leads: leadPanes(ps), now };
+    // Each tab's helpers, depth first, with the tree's lines ("├", "└", "│", "")
+    // for each level. A helper kept as a pane in the same tab is in the deck
+    // already: not listed. One kept in a tab of its own is listed with its pane
+    // (a click goes there), as Herdr's own agents list has it, but its helpers are
+    // left to that tab. A helper's status is its agent's report, else the core's
+    // (an error needs you; a finished helper is idle, as Herdr's list has it).
+    const reported = new Map(list.map((a) => [a.address, a.status]));
+    const paneOf = new Map(ps.filter((p) => p.terminal).map((p) => [p.terminal, p]));
+    const kids = new Map();
+    for (const k of terminals()) {
+      if (!k.parent || k.state !== "live") continue;
+      if (!kids.has(k.parent)) kids.set(k.parent, []);
+      kids.get(k.parent).push(k);
+    }
+    const helpersByTab = new Map();
+    for (const [tab, tps] of byTab) {
+      const out = [];
+      const walk = (parent, lead) => (kids.get(parent) ?? []).filter((k) => paneOf.get(k.address)?.tab !== tab).forEach((k, i, all) => {
+        const last = i === all.length - 1;
+        const pane = paneOf.get(k.address) ?? null;
+        const status = reported.get(k.address) ?? (k.status === "error" ? "blocked" : k.status === "done" ? "idle" : k.status);
+        out.push({ terminal: k, status, lines: [...lead, last ? "└" : "├"], pane });
+        if (!pane) walk(k.address, [...lead, last ? "" : "│"]);
+      });
+      for (const p of tps) if (p.terminal) walk(p.terminal, []);
+      if (out.length) helpersByTab.set(tab, out);
+    }
+    return { byTab, agentsByTab, helpersByTab, leads: leadPanes(ps), now };
   }
 
   // The pane a tab row stands for: the one focused in it, else its lead (first agent, else first terminal).
@@ -928,6 +966,40 @@ export default class Spaces extends View {
     run("pane.focus", { pane: p.pane });
   }
 
+  // Fold or show a tab's helpers, and keep the choice (for tabs still there).
+  toggleHelpers(tabId, folded) {
+    const tabs = new Set(spaces().flatMap((s) => (s.tabs ?? []).map((c) => c.id)));
+    this.helpersFolded = Object.fromEntries(Object.entries(this.helpersFolded).filter(([id]) => tabs.has(id)));
+    this.helpersFolded[tabId] = folded;
+    localStorage.setItem(HELPERS_FOLDED, JSON.stringify(this.helpersFolded));
+  }
+
+  // One helper under its tab: the tree's lines, its card with its status dot, its
+  // name. Without a pane a click peeks at it (keep it from the peek for a pane);
+  // kept in a tab of its own, an ↗ says so and a click goes to it.
+  helperRow(t, { terminal: k, status, lines, pane }, depth) {
+    const line = (kind) => div().relative().w(9).h_full().mr(4).flex_none()
+      // A branch going on (├ │) runs the row's full height; ├ and └ turn toward the card.
+      .when(kind === "├" || kind === "│", (el) => el.child(div().absolute().left(0).top(-4).h(PANE_ROW + 4).border_l(1.5).border_color(t.input)))
+      .when(kind === "├" || kind === "└", (el) => el.child(div().absolute().left(0).top(-4).w(9).h(16).border_l(1.5).border_b(1.5).rounded_bl(6).border_color(t.input)));
+    return h_flex()
+      .id(`helper-${k.address}`)
+      .pl(PANE_INDENT + depth)
+      .pr(8)
+      .h(PANE_ROW)
+      .flex_none()
+      .items_center()
+      .rounded(8)
+      .text_size(12)
+      .hover((s) => s.bg(t.hover))
+      .tooltip(pane ? `${k.address} · in a tab of its own` : k.address)
+      .on_click(() => pane ? run("pane.focus", { pane: pane.pane }) : run("terminal.peek", { terminal: k.address }))
+      .children(lines.map(line))
+      .child(div().flex_none().mr(7).child(deck(`helper-${k.address}`, [{ pane: k.address, program: k.program }], t, PANE_CARD, status)))
+      .child(div().min_w(0).flex_initial().truncate().text_color(t.muted).child(k.name || k.template || k.program?.name || k.address))
+      .when(Boolean(pane), (el) => el.child(div().flex_none().ml(5).text_size(11).text_color(t.dim).child("↗")));
+  }
+
   // One pane of an open split tab: its card with its status dot, label, folder for a shell.
   // The tab's focused pane is marked. Click to go to it.
   paneRow(tab, p, t, cards, depth = 0, machine = null) {
@@ -968,7 +1040,12 @@ export default class Spaces extends View {
       this.tabOrder.push(tab.id);
       const { label, where } = this.paneLabel(tab, shown, many, w.machine ?? null);
       const on = w.active && tab.active;
-      const loud = on || tab.status === "blocked" || tab.status === "done";
+      const helpers = info.helpersByTab.get(tab.id) ?? [];
+      const forced = helpers.some((h) => h.status === "blocked");
+      const helpersFolded = !forced && (this.helpersFolded[tab.id] ?? layoutOptions().helpers === "folded");
+      // The tab's status counts its helpers' (a finished helper is only idle).
+      const status = mostUrgent([tab.status, ...helpers.map((h) => h.status === "done" ? "idle" : h.status)]);
+      const loud = on || status === "blocked" || status === "done";
       // The deck: the shown pane, then the rest by recent focus, then in tab order.
       const rank = (p) => { const i = (this.focusOrder[tab.id] ?? []).indexOf(p.pane); return i < 0 ? Infinity : i; };
       const cards = shown ? [shown, ...ps.filter((p) => p !== shown).sort((a, b) => rank(a) - rank(b))] : ps;
@@ -998,10 +1075,19 @@ export default class Spaces extends View {
         .on_click(() => run("tab.select", { id: tab.id }))
         .on_mouse_down("right", () => openOverlay({ mod: "menu", kind: "popup", width: 200, height: 260, props: { tab: "tab", target: { id: tab.id } } }))
         // Its dot: the tab's most urgent status, whichever pane it comes from.
-        .child(deck(tab.id, cards, t, TAB_CARD, tab.status, on ? t.selected : t.chrome, open))
+        .child(deck(tab.id, cards, t, TAB_CARD, status, on ? t.selected : t.chrome, open))
         .child(h_flex().flex_1().min_w(0).gap(6).items_center()
           .child(div().min_w(0).flex_initial().truncate().text_color(loud ? t.foreground : t.muted).when(on, (el) => el.font_medium()).child(label))
           .when(Boolean(where), (el) => el.child(div().min_w(0).flex_1().truncate().text_size(11.5).text_color(t.dim).child(where))))
+        // Its helpers' fold: the arrow, and while folded their count, in the most
+        // urgent helper's colour. One that needs you keeps them shown.
+        .when(helpers.length > 0, (el) => el.child(h_flex().id(`tab-helpers-${tab.id}`).flex_none().h(18).px(3).gap(2).items_center().rounded(4)
+          .text_size(11.5).text_color(helpersFolded ? t[mostUrgent(helpers.map((h) => h.status))] ?? t.dim : t.dim)
+          .when(!forced, (b) => b.hover((s) => s.bg(t.hover).text_color(t.foreground))
+            .tooltip(helpersFolded ? "Show helpers" : "Hide helpers")
+            .on_click((_e, cx) => { cx.stop_propagation(); this.toggleHelpers(tab.id, !helpersFolded); cx.notify(); }))
+          .child(svg(`mods/workspace-chrome/chevron-${helpersFolded ? "right" : "down"}.svg`).size(11))
+          .when(helpersFolded, (b) => b.child(String(helpers.length)))))
         // The time and, on hover, the × share one fixed slot, so the label keeps
         // its width when the pointer comes onto the row.
         .child(h_flex().w(26).flex_none().justify_end().items_center()
@@ -1011,8 +1097,21 @@ export default class Spaces extends View {
             .on_click((_e, cx) => { cx.stop_propagation(); run("tab.close", { id: tab.id }); })
             .child(svg("mods/workspace-chrome/x.svg").size(12))))
           .when(!hovered && Boolean(when) && layoutOptions().tab_time !== false, (el) => el.child(div().flex_none().text_size(11).text_color(t.dim).child(duration(info.now - when)))));
-      if (!many) return row;
-      return v_flex()
+      // Its helpers, under the tab and its open panes, outside their hover area;
+      // they slide open and shut like the panes.
+      const withHelpers = (el) => !helpers.length ? el : v_flex().id(`tab-block-${tab.id}`).flex_none()
+        .child(el)
+        .child(v_flex()
+          .id(`tab-helper-list-${tab.id}`)
+          .flex_none()
+          .overflow_hidden()
+          .h(helpersFolded ? 0 : helpers.length * PANE_ROW)
+          .opacity(helpersFolded ? 0 : 1)
+          .transition("height", UNFOLD)
+          .transition("opacity", UNFOLD)
+          .children(helpers.map((h) => this.helperRow(t, h, depth))));
+      if (!many) return withHelpers(row);
+      return withHelpers(v_flex()
         .id(`tab-group-${tab.id}`)
         .flex_none()
         .on_hover((over, cx) => this.hoverGroup(tab, over, cx))
@@ -1026,7 +1125,7 @@ export default class Spaces extends View {
           .opacity(open ? 1 : 0)
           .transition("height", UNFOLD)
           .transition("opacity", UNFOLD)
-          .children(rest.map((p) => this.paneRow(tab, p, t, cards, depth, w.machine ?? null))));
+          .children(rest.map((p) => this.paneRow(tab, p, t, cards, depth, w.machine ?? null)))));
     });
   }
 
