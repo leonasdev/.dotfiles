@@ -85,7 +85,8 @@ Herdr's shipped mod names. A new feature goes into its region's mod, or a new
   Settings > Look options: Pane gaps (main's, without its panel part; 4 / 8 /
   12 make square cards), Sidebar button (rail or hide; read by sheet-side and
   leonasdev-titlebar), Space marks (none / color / letter; leonasdev-sidebar),
-  Status bar (hides the `status` block), Tab time (leonasdev-sidebar).
+  Status bar (hides the `status` block), Tab time (leonasdev-sidebar),
+  Helpers (show / folded: how a tab's helpers start; leonasdev-sidebar).
 - `mods/leonasdev-sidebar/` (clone of `spaces`): one tree, machine → space → tab.
   - With props `{ part: "foot" }` it draws only the sidebar's foot: the
     Settings button (with Herdr's dot while an app update waits), and starts
@@ -118,8 +119,19 @@ Herdr's shipped mod names. A new feature goes into its region's mod, or a new
     back in. Card ids carry their deck's key, or the open list's cards would
     share motion with the deck's.
   - Status: a dot on the deck's top-right corner, the tab's most urgent status
-    (`tab.status`, so another pane needing me shows too): blocked red, done
-    blue, working yellow and pulsing; nothing when idle.
+    (`tab.status` and its helpers', so another pane or a helper needing me
+    shows too): blocked red, done blue, working yellow and pulsing; nothing
+    when idle.
+  - Helpers (terminals an agent started with `hc run`) are listed under their
+    starter's tab as a tree (`├ └ │` lines, nested ones further in), each with
+    a small card, status dot and name; they slide open and shut like the pane
+    list. A click peeks at one; one kept in a tab of its own is listed too,
+    with a grey ↗, and a click goes to that tab (its own helpers are listed
+    there, not here); one kept as a pane in the same tab is in the deck, not
+    listed. The tab row has the fold arrow (with the count while folded, in the
+    most urgent helper's colour): the Helpers option sets how they start, a
+    tab's own choice is kept (`localStorage` `tabs.helpers-folded`), and one
+    that needs me keeps them shown.
   - A split tab opens after the pointer rests on it 375 ms (the row and its
     list are one hover area; it folds 150 ms after leaving both): the deck folds
     to its front card and the other panes slide open under it, in the deck's
