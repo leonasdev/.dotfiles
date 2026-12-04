@@ -173,28 +173,40 @@ Herdr's shipped mod names. A new feature goes into its region's mod, or a new
 
 ### copy-mode
 
-- My own, written 2026-12-03: tmux's vi copy mode. An invisible 1×1 popup
-  holds the keyboard while it runs; it publishes shared `copy-mode`
-  (`{terminal, pane, mode, end, from_bottom, total, history}`) for the
-  status bar's COPY chip and the pane header's position.
-- Keys: `h j k l` / arrows (with counts: `5j`), `0` `^` `$`, `g` `G`,
-  `ctrl-b` `ctrl-f` `ctrl-u` `ctrl-d`, `v` / `V` (again: drop the selection),
-  `y` copies and stays in copy mode (selection dropped, like my tmux),
-  `Enter` copies and leaves, `q` / `Esc` / `ctrl-c` leave. Leaving clears the
-  selection and scrolls back to the bottom. `herdr-app do copy-mode.<key>`
-  presses a key (how it was tested).
-- Herdr 0.1.18 has no copy cursor, so a one-cell selection is the cursor: in
-  cursor mode the position is tracked in the mod and the view scrolled with
-  `terminal.scroll`; while selecting, `terminal.adjust_selection` moves the
-  end. Herdr's line mode turns into a character selection once the end moves,
-  so `V` re-adds `line_end` / `line_start` after each motion.
-- Not done yet (needs text): `w` `b` `e`, search `/ ? n N`, a `$` without the
-  one-frame stretch. Wait for the release after 0.1.18 with herdr-app PR #1558
-  (`terminalRows`, `terminal.select {to}`, `terminal.send_key`), not `hc read`
-  (it starts in over a second here, and its lines don't match wrapped rows).
-  Then also simplify `V` and selections with `select {to}`, and send
-  tmux-prefix's literal prefix with `terminal.send_key` instead of `hc keys`.
-  See herdr-app issue #1287 for the missing copy-cursor API.
+- My own, written 2026-12-03 (phase 2 on Herdr 0.1.20): tmux's vi copy mode.
+  An invisible 1×1 overlay holds the keyboard while it runs; it publishes
+  shared `copy-mode` (`{terminal, pane, mode, cursor, from_bottom, total,
+  history, prompt, message, found}`) for the status bar (COPY chip, search
+  prompt and result) and the pane header's `[from_bottom/history]`.
+- Keys: `h j k l` / arrows, `w b e` / `W B E`, `0` `^` `$` (whole lines,
+  following wraps), `g` `G`, `H` `M` `L`, `ctrl-b` `ctrl-f` `ctrl-u` `ctrl-d`,
+  counts (`5j`, `3w`); `v` / `V` (again: drop it; the other: switch), `o` swaps
+  the selection's ends; `/` `?` search, `n` `N` repeat; `y` copies and stays
+  (selection dropped, like my tmux), `Enter` copies and leaves.
+- Only `q` leaves. `Esc` (or `ctrl-c`) cancels: a search being typed, a
+  selection, a match's highlight; it never leaves. Copy mode also leaves once
+  it loses the keyboard (a click on the terminal): checked every 250 ms.
+  Leaving clears the selection and scrolls back to the bottom.
+- The overlay is a `window`, not a popup: Herdr closes a popup on Escape before
+  the mod sees it, but gives a window its Escape. A window doesn't close on a
+  click beside it, hence the keyboard check.
+- Herdr has no copy cursor (herdr-app #1287 asks for one), so a one-cell
+  selection is the cursor, in the theme's `selection` colour (I tried yellow
+  and went back). The mod keeps the cursor and the anchor itself and shows
+  them with one `terminal.select {at, to}`; the view follows `to`, and line
+  mode with `to` covers whole rows.
+- Text comes from `terminalRows` (128 rows a call; cells with widths, and
+  which rows wrap). vi word classes: blank, punctuation, word, wide (CJK), so
+  中文 and ascii are separate words; a wrapped line is one line.
+- Search: smartcase, wraps around, a wrapped line is one line. Reading a long
+  history is slow (about 1 s for 8,000 rows), so it scans 256 rows a step
+  from the cursor the search's way: it jumps as soon as the next match is
+  known, then the status bar shows `/text  3/12` once the scan ends. A
+  finished scan is kept for `n` / `N` until the text grows. The match is
+  selected whole, and centred if it was off screen. Don't make one object per
+  cell: that took over 30 s on 8,000 rows.
+- `herdr-app do copy-mode.<key>` presses a key (how it is tested; it doesn't
+  go through Herdr's key handling, so try Escape by hand).
 
 ## Theme
 
