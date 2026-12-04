@@ -10,8 +10,8 @@ import { checking, closeOverlay, focused, nextCommand, panes, props, run, setSha
 // gives a window its Escape. A window doesn't close on a click beside it, so
 // copy mode leaves by itself once it loses the keyboard. It publishes
 // shared "copy-mode" ({terminal, pane, mode, cursor, from_bottom, total,
-// history, prompt, message}) for the status bar (COPY chip, search prompt) and
-// the pane header ([from_bottom/history]). `copy-mode.<key>` commands press
+// history, prompt, message, found, results}) for the status bar (COPY chip,
+// search prompt) and the pane header ([from_bottom/history] (12 results)). `copy-mode.<key>` commands press
 // keys too (herdr-app do copy-mode.w).
 //
 // Herdr has no copy cursor, so a one-cell selection is the cursor. The mod
@@ -244,6 +244,8 @@ export default class CopyMode extends View {
         prompt: this.prompt ? `${this.prompt.dir > 0 ? "/" : "?"}${this.prompt.text}` : null,
         message: this.message,
         found: this.found,
+        // How many matches the last finished search has, like tmux's "(12 results)".
+        results: this.search && this.matches?.text === this.search.text ? this.matches.list.length : null,
       });
     });
   }

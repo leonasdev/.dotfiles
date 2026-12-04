@@ -81,9 +81,10 @@ export default class Pane extends View {
     const st = p.status;
     const pane = p.pane;
     // copy-mode's position, like tmux's [from_bottom/history] at the pane's top right,
-    // in copy mode's yellow.
+    // in copy mode's yellow; after a search, also its count: (12 results).
     const copy = shared("copy-mode");
-    const position = copy?.pane === pane ? `[${copy.from_bottom}/${copy.history}]` : null;
+    const results = copy?.results == null ? "" : `  (${copy.results} ${copy.results === 1 ? "result" : "results"})`;
+    const position = copy?.pane === pane ? `[${copy.from_bottom}/${copy.history}]${results}` : null;
     return h_flex()
       .id(`pane-head-${pane}`)
       .size_full()

@@ -160,7 +160,7 @@ Herdr's shipped mod names. A new feature goes into its region's mod, or a new
   under it. With the layout's `program_background`, a full-screen program's
   background shows under it, with black or white text (as sheet-pane does).
   In copy mode it shows tmux's position, `[from_bottom/history]`, as a yellow
-  chip at its right (shared `copy-mode`).
+  chip at its right (shared `copy-mode`), with `(12 results)` after a search.
 
 ## Mods
 
@@ -188,8 +188,9 @@ Herdr's shipped mod names. A new feature goes into its region's mod, or a new
 - My own, written 2026-12-03 (phase 2 on Herdr 0.1.20): tmux's vi copy mode.
   An invisible 1×1 overlay holds the keyboard while it runs; it publishes
   shared `copy-mode` (`{terminal, pane, mode, cursor, from_bottom, total,
-  history, prompt, message, found}`) for the status bar (COPY chip, search
-  prompt and result) and the pane header's `[from_bottom/history]`.
+  history, prompt, message, found, results}`) for the status bar (COPY chip,
+  search prompt and result) and the pane header's `[from_bottom/history]`,
+  followed after a search by tmux's `(12 results)`.
 - Keys: `h j k l` / arrows, `w b e` / `W B E`, `0` `^` `$` (whole lines,
   following wraps), `g` `G`, `H` `M` `L`, `ctrl-b` `ctrl-f` `ctrl-u` `ctrl-d`,
   counts (`5j`, `3w`); `v` / `V` (again: drop it; the other: switch), `o` swaps
