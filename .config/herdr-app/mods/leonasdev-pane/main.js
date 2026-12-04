@@ -1,38 +1,52 @@
 // A pane's header, for layouts that frame their panes:
 //   { "tab": "active", "pane": { "header": { "content": { "mod": "leonasdev-pane" } } } }
 // Shows the program's icon (the app's program table), the agent's name or
-// the terminal's title, the folder, and the agent's status; buttons split, zoom and close
-// this pane. Props from the app: { pane, terminal }. Click: focus the pane.
+// the terminal's title, the folder and its git branch, and the agent's status;
+// buttons split, zoom and close this pane. Props from the app: { pane, terminal }.
+// Click: focus the pane. With the header's "program_background" on, a full-screen
+// program's own background shows under it (as Herdr 0.1.20's sheet-pane does),
+// with black or white text, whichever reads better on it.
 
 import { View, div, svg, image } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { panes, props, run, theme, home, layout, shared } from "herdr";
-
-// Match the first visible tab frame, including the active child of a stack.
-function paneFrame(node) {
-  if (!node || node.hidden) return null;
-  if (node.content?.tab && node.content.pane) return node.content.pane;
-  let children = node.children ?? [];
-  if (node.type === "stack") {
-    const visible = children.filter(child => !child.hidden);
-    children = [visible.find(child => child.id === node.active) ?? visible[0]];
-  }
-  for (const child of children) {
-    const frame = paneFrame(child);
-    if (frame) return frame;
-  }
-  return null;
-}
+import { panes, props, run, theme, home, shared, spaces } from "herdr";
 
 function icon(p, size, color) {
   if (!p?.icon) return null;
   return p.tint ? svg(p.icon).size(size).flex_none().text_color(color) : image(p.icon).w(size).h(size).flex_none();
 }
 
-function folder(cwd) {
+// A folder as people say it: ~ for home. On another machine, that machine's home,
+// which leonasdev-sidebar learns into shared "machine.homes" (home() is this
+// computer's only). Windows folders use backslashes and ignore case.
+function folder(cwd, machine) {
   if (!cwd) return "";
-  const h = home();
-  return cwd === h ? "~" : cwd.startsWith(h + "/") ? "~" + cwd.slice(h.length) : cwd;
+  const h = machine ? shared("machine.homes")?.[machine] : home();
+  if (!h) return cwd;
+  const same = (a, b) => machine ? a === b : a.replace(/\\/g, "/").toLowerCase() === b.replace(/\\/g, "/").toLowerCase();
+  if (same(cwd, h)) return "~";
+  const rest = cwd.slice(h.length);
+  return same(cwd.slice(0, h.length), h) && /^[\\/]/.test(rest) ? "~" + rest : cwd;
+}
+
+// The theme's colors recast for text on a program's background: black or white ink,
+// whichever contrasts more, with the softer colors mixed toward it.
+function programInk(theme, background) {
+  const rgb = [1, 3, 5].map(i => parseInt(background.slice(i, i + 2), 16));
+  const linear = channel => {
+    const srgb = channel / 255;
+    return srgb <= 0.04045 ? srgb / 12.92 : ((srgb + 0.055) / 1.055) ** 2.4;
+  };
+  const light = 0.2126 * linear(rgb[0]) + 0.7152 * linear(rgb[1]) + 0.0722 * linear(rgb[2]);
+  const ink = (light + 0.05) / 0.05 >= 1.05 / (light + 0.05) ? 0 : 255;
+  const mix = weight => "#" + rgb.map(channel =>
+    Math.round(channel + (ink - channel) * weight).toString(16).padStart(2, "0")
+  ).join("");
+  const foreground = mix(1);
+  return {
+    ...theme, foreground, muted: foreground, dim: mix(0.78), hover: mix(0.12),
+    accent: foreground, working: foreground, blocked: foreground, done: foreground,
+  };
 }
 
 export default class Pane extends View {
@@ -57,14 +71,15 @@ export default class Pane extends View {
   }
 
   render(cx) {
-    const t = theme();
     const p = this.me();
     if (!p) return div();
+    const background = p.program_background;
+    const machine = spaces().find((s) => s.tabs?.some((c) => c.id === p.tab))?.machine ?? null;
+    const t = background ? programInk(theme(), background) : theme();
     const name = p.name || ((p.program?.agent || p.program?.shell) && p.program.name) || p.title || p.program?.name || "shell";
     const pic = icon(p.program, 14, t.dim);
     const st = p.status;
     const pane = p.pane;
-    const bottom = paneFrame(layout())?.header?.position === "bottom";
     // copy-mode's position, like tmux's [from_bottom/history] at the pane's top right,
     // in copy mode's yellow.
     const copy = shared("copy-mode");
@@ -75,16 +90,13 @@ export default class Pane extends View {
       .px(10)
       .gap(8)
       .items_center()
-      .bg(t.background)
-      .when(bottom, el => el.border_t(1))
-      .when(!bottom, el => el.border_b(1))
-      .border_color(t.border)
+      .when(!background, el => el.bg(t.background))
       .text_size(12)
       .on_hover((hovered, cx) => { this.hovered = hovered; cx.notify(); })
       .on_click(() => run("pane.focus", { pane }))
       .when(Boolean(pic), (el) => el.child(pic))
       .child(div().flex_none().truncate().max_w(260).font_medium().text_color(t.foreground).child(name))
-      .child(div().flex_1().truncate().text_color(t.dim).child(folder(p.cwd)))
+      .child(div().flex_1().truncate().text_color(t.dim).child(p.branch ? `${folder(p.cwd, machine)} · ${p.branch}` : folder(p.cwd, machine)))
       .when(st === "working", el => el.child(svg("mods/workspace-chrome/spinner.svg").size(12).flex_none().text_color(t.working).spin(900)))
       .when(st === "blocked", el => el.child(div().flex_none().px(6).h(18).flex().items_center().rounded(5).bg(t.blocked + "26").text_size(10.5).font_semibold().text_color(t.blocked).child("Needs you")))
       .when(st === "done", el => el.child(div().size(7).flex_none().rounded(4).bg(t.done)))

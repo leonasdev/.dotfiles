@@ -8,7 +8,7 @@
 
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle } from "gpui-base";
-import { spaces, machines, panes, agents, run, openOverlay, exec, hc, home, theme, shared, setShared, setAgentOrder, watchFolder, window, layout } from "herdr";
+import { spaces, machines, panes, agents, run, openOverlay, exec, hc, home, theme, shared, setShared, setAgentOrder, watchFolder, window, layout, layoutOptions, updates, props, checking } from "herdr";
 
 // A split tab opens its panes once the pointer has stayed this long on its row,
 // and folds them this long after the pointer leaves the row and them.
@@ -85,6 +85,41 @@ const MARK = { ansi6: "#22a99a", ansi3: "#e3814f", ansi4: "#5b8def", ansi5: "#8b
 // Newer pictographs such as 🖥 may be drawn as emoji without VS16. A trailing
 // selector, modifier or joiner can signal that we matched only part of a glyph.
 const EMOJI = /^(?:[#*0-9]\uFE0F?\u20E3|\p{Regional_Indicator}{2}|(?:\p{Emoji_Presentation}|(?=[\u{1F000}-\u{1FFFF}])\p{Extended_Pictographic}|\p{Extended_Pictographic}(?=\uFE0F)|\p{Emoji_Modifier_Base}(?=\p{Emoji_Modifier}))\uFE0F?[\p{Emoji_Modifier}\u{E0020}-\u{E007F}]*(?:\u200D\p{Extended_Pictographic}\uFE0F?\p{Emoji_Modifier}?)*)(?![\p{Grapheme_Extend}\p{Emoji_Modifier}\u200D])/u;
+
+// Space marks (the layout's "Space marks" option): none, a color dot, or a colored
+// square with the space's first letter (or its leading emoji), as the shipped
+// sheet-side draws them. The color is the space's from shared "space.colors", the
+// same one Herdr's own sidebar shows. Theme colors can be too pale under a letter,
+// so letters use one strong color per hue.
+const MARK_COLOR = "ansi6";
+const STRONG = { ansi6: "#1b8a7e", ansi3: "#c8653a", ansi4: "#3f74d9", ansi5: "#7461e0", ansi2: "#2f8f55", ansi1: "#c24f84" };
+const marks = () => layoutOptions().space_marks ?? "none";
+function markFill(t, id) {
+  const color = shared("space.colors")?.[id] ?? MARK_COLOR;
+  if (/^#[0-9a-f]{6}$/i.test(color)) return color;
+  return marks() === "letter" ? STRONG[color] ?? STRONG[MARK_COLOR] : t[color] ?? t[MARK_COLOR];
+}
+function luminance(hex) {
+  const [r, g, b] = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255)
+    .map(c => c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+function letterMark(name, fill, size, text) {
+  // White on the strong colors; on a custom color, whichever of white or near-black reads better.
+  const dark = /^#[0-9a-f]{6}$/i.test(fill) && !Object.values(STRONG).includes(fill) && luminance(fill) > 0.18;
+  return h_flex().size(size).flex_none().rounded(5).bg(fill).items_center().justify_center()
+    .text_size(text).font_bold().text_color(dark ? "#1b1b1b" : "#ffffff")
+    .child(EMOJI.exec(name)?.[0] ?? ([...name][0]?.toUpperCase() ?? "?"));
+}
+// A space row's mark, or null with marks off. A worktree has its branch icon instead.
+function spaceMark(w, t) {
+  const mode = marks();
+  if (mode === "letter") return letterMark(w.name, markFill(t, w.id), 16, 10);
+  if (mode !== "color") return null;
+  const emoji = EMOJI.exec(w.name)?.[0];
+  return h_flex().w(15).flex_none().items_center().justify_center()
+    .child(emoji ? div().text_size(13).child(emoji) : div().size(9).rounded(3).bg(markFill(t, w.id)));
+}
 function spaceAvatar(name) {
   return EMOJI.exec(name)?.[0] ?? ([...name][0]?.toUpperCase() ?? "?");
 }
@@ -124,10 +159,15 @@ function title(tab, l) {
   return (tab.name === prog || !tab.named) && telling ? live : tab.name;
 }
 
-// A folder as people say it: ~ for home.
-function folder(cwd) {
+// Shared: each remote machine's home folder, learned by this sidebar (see learnHomes),
+// so folders there read "~" too: home() is this computer's only. Read by leonasdev-pane.
+const HOMES = "machine.homes";
+
+// A folder as people say it: ~ for home (that machine's: null is this computer).
+function folder(cwd, machine = null) {
   if (!cwd) return "";
-  const h = home();
+  const h = machine ? shared(HOMES)?.[machine] : home();
+  if (!h) return cwd;
   if (cwd === h) return "~";
   // Windows folders use backslashes; compare without caring which separator.
   const same = (a, b) => a.replace(/\\/g, "/").toLowerCase() === b.replace(/\\/g, "/").toLowerCase();
@@ -256,6 +296,10 @@ function agentStatus(t, status) {
 
 export default class Spaces extends View {
   init(_props, cx) {
+    // The sidebar's foot is this mod too (props { part: "foot" }): only the
+    // Settings button, so none of the list's watching and polling starts for it.
+    this.part = props()?.part ?? "list";
+    if (this.part === "foot") return;
     this.git = {}; // where() -> { name, branch, ahead, behind, repo, linked }, null: not a repo
     this.checked = {}; // where() -> when it was last looked at
     this.unsure = new Set(); // where()s git couldn't answer for (a machine away)
@@ -359,8 +403,26 @@ export default class Spaces extends View {
   refreshMachines(cx) {
     cx.spawn(async cx => {
       try { const r = await hc(["machine", "ls", "--json"]); if (r.code === 0) this.machines = (JSON.parse(r.stdout).machines ?? []).filter((m) => !m.temporary); } catch {}
+      await this.learnHomes();
       cx.notify();
     });
+  }
+
+  // Each connected remote machine's home, asked once (exec there starts in its home)
+  // and kept in shared HOMES; one that can't answer now is asked on the next refresh.
+  async learnHomes() {
+    if (checking()) return;
+    const known = shared(HOMES) ?? {};
+    const found = {};
+    for (const m of this.machines ?? []) {
+      if (!m.name || m.state !== "connected" || known[m.name]) continue;
+      try {
+        const r = await exec("pwd", [], { on: m.name, timeout: 10000 });
+        const h = r.stdout.trim();
+        if (r.code === 0 && h.startsWith("/")) found[m.name] = h;
+      } catch {}
+    }
+    if (Object.keys(found).length) setShared(HOMES, { ...(shared(HOMES) ?? {}), ...found });
   }
 
   rebuilt(machine) {
@@ -741,7 +803,9 @@ export default class Spaces extends View {
           .items_center()
           // A worktree's branch icon lines up with its repo's tab cards (this row has its own 8px).
           .when(Boolean(tree), el => el.pl(TAB_INDENT - 8).child(svg("mods/workspace-chrome/branch.svg").size(13).flex_none().text_color(t.dim)))
-          .child(div().flex_initial().min_w(SIDE_MIN).truncate().text_size(12).text_color(t.dim).child(w.name))
+          .when(!tree && Boolean(spaceMark(w, t)), el => el.child(spaceMark(w, t)))
+          .child(div().flex_initial().min_w(SIDE_MIN).truncate().text_size(12).text_color(t.dim)
+            .child(!tree && marks() !== "none" && EMOJI.exec(w.name) ? w.name.slice(EMOJI.exec(w.name)[0].length).trimStart() : w.name))
           .child(g ? this.gitTail(g, tree, w.name, t) : div().flex_1())
           .when(folded, el => el
             .child(div().flex_none().text_size(11).text_color(t.dim).child(String(w.tabs?.length ?? 0)))
@@ -820,11 +884,11 @@ export default class Spaces extends View {
   }
 
   // A pane's label: its name, else its agent's title, else its program; and its folder for a shell.
-  paneLabel(tab, p, many) {
+  paneLabel(tab, p, many, machine = null) {
     let label = p ? title(many ? { ...tab, named: false } : tab, p) : tab.name;
     if (p?.name) label = p.name;
     if (/^\d+$/.test(label)) label = p?.program?.name || p?.mod || "shell";
-    const where = p && !p.program?.agent && p.cwd ? folder(p.cwd) : null;
+    const where = p && !p.program?.agent && p.cwd ? folder(p.cwd, machine) : null;
     return { label, where };
   }
 
@@ -866,8 +930,8 @@ export default class Spaces extends View {
 
   // One pane of an open split tab: its card with its status dot, label, folder for a shell.
   // The tab's focused pane is marked. Click to go to it.
-  paneRow(tab, p, t, cards, depth = 0) {
-    const { label, where } = this.paneLabel(tab, p, true);
+  paneRow(tab, p, t, cards, depth = 0, machine = null) {
+    const { label, where } = this.paneLabel(tab, p, true, machine);
     const focused = p.pane === this.lastFocus[tab.id];
     return h_flex()
       .id(`pane-${p.pane}`)
@@ -902,7 +966,7 @@ export default class Spaces extends View {
       const shown = this.shownPane(tab.id);
       for (const a of info.agentsByTab.get(tab.id) ?? []) this.order.push(a.address);
       this.tabOrder.push(tab.id);
-      const { label, where } = this.paneLabel(tab, shown, many);
+      const { label, where } = this.paneLabel(tab, shown, many, w.machine ?? null);
       const on = w.active && tab.active;
       const loud = on || tab.status === "blocked" || tab.status === "done";
       // The deck: the shown pane, then the rest by recent focus, then in tab order.
@@ -946,7 +1010,7 @@ export default class Spaces extends View {
             .tooltip("Close tab")
             .on_click((_e, cx) => { cx.stop_propagation(); run("tab.close", { id: tab.id }); })
             .child(svg("mods/workspace-chrome/x.svg").size(12))))
-          .when(!hovered && Boolean(when), (el) => el.child(div().flex_none().text_size(11).text_color(t.dim).child(duration(info.now - when)))));
+          .when(!hovered && Boolean(when) && layoutOptions().tab_time !== false, (el) => el.child(div().flex_none().text_size(11).text_color(t.dim).child(duration(info.now - when)))));
       if (!many) return row;
       return v_flex()
         .id(`tab-group-${tab.id}`)
@@ -962,7 +1026,7 @@ export default class Spaces extends View {
           .opacity(open ? 1 : 0)
           .transition("height", UNFOLD)
           .transition("opacity", UNFOLD)
-          .children(rest.map((p) => this.paneRow(tab, p, t, cards, depth))));
+          .children(rest.map((p) => this.paneRow(tab, p, t, cards, depth, w.machine ?? null))));
     });
   }
 
@@ -978,11 +1042,26 @@ export default class Spaces extends View {
       .when(w.active, (el) => el.bg(t.selected))
       .when(!w.active, (el) => el.hover((s) => s.bg(t.hover)))
       .on_click(() => run("space.select", { id: w.id }))
-      .child(div().text_color(w.active ? t.foreground : t.muted).child(String(i + 1)))
+      .child(marks() === "letter" ? letterMark(w.name, markFill(t, w.id), 18, 10.5)
+        : marks() === "color" ? (EMOJI.exec(w.name) ? div().text_size(14).child(EMOJI.exec(w.name)[0])
+          : div().size(12).rounded(4).bg(markFill(t, w.id)).opacity(w.active ? 1 : 0.75))
+        : div().text_color(w.active ? t.foreground : t.muted).child(String(i + 1)))
       .child(div().absolute().right(5).text_color(tone(t, w.status)).child(glyph(w.status))));
   }
 
+  // The sidebar's foot: the Settings button at its right, with Herdr's dot while an
+  // app update waits (as the shipped sheet-side's foot has it); centred on the rail.
+  foot(t) {
+    const settings = h_flex().id("sidebar-settings").size(26).flex_none().items_center().justify_center().rounded(7).relative()
+      .text_color(t.dim).hover(s => s.bg(t.hover).text_color(t.foreground)).cursor_pointer().tooltip("Settings")
+      .on_click(() => run("app.settings"))
+      .child(svg("mods/workspace-chrome/settings.svg").size(15))
+      .when(Boolean(updates()?.app?.ready), el => el.child(div().absolute().top(3).right(3).size(5).rounded_full().bg(t.accent)));
+    return h_flex().size_full().px(8).items_center().justify_end().when(narrow(), el => el.px(0).justify_center()).child(settings);
+  }
+
   render() {
+    if (this.part === "foot") return this.foot(theme());
     const t = theme();
     const collapsed = narrow();
     const palette = ["ansi6", "ansi3", "ansi4", "ansi5", "ansi2", "ansi1"];

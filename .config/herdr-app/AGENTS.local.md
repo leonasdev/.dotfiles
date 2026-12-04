@@ -37,7 +37,11 @@ that change it (`pane.split` / `zoom` / `close`, `layout.switch`,
   experiments only in the sandbox's own `sandbox` space (folder
   `~/.cache/hsb-work`).
 - The sandbox shows a small yellow SANDBOX label at the right end of its
-  status bar (`mods/sandbox-badge/`, in the sandbox's own layout only).
+  status bar (`mods/sandbox-badge/`). It's in the sandbox's own layout only,
+  `layouts/sandbox.json` there: `leonasdev.json` with the status block in a
+  row beside a 76px `sandbox-badge` block. Keep the sandbox on that layout
+  (don't `layout.switch` it to `leonasdev`), and when `leonasdev.json`
+  changes, make the same change in `sandbox.json`.
 - More than one agent may use the sandbox at a time, and syncing this folder
   into it replaces what another agent was testing there. Before copying a
   sandbox file back, diff it against this folder: copy back only your changes.
@@ -49,6 +53,14 @@ get Herdr's updates: the shipped originals stay next to them, so compare the
 two (for example `diff layouts/main.json layouts/leonasdev.json`) and merge
 Herdr's changes by hand. Keep each clone's changes small.
 
+Last synced with `main` 0.1.20 on 2026-12-04 (`cloned_from` says so): from it
+come the sheet (panes joined by 1px lines, veil, square focus line), the
+sidebar's top (`sheet-side`), the window background (`chrome`), the
+`pane_gaps` / `sidebar_button` options and the pane header's branch and
+program background. Left out on purpose: its tab bar, agents list, the
+Files / Changes panel and no status bar. Its 0.1.18 version is in this
+repo's history (first commit of `layouts/my-main.json`, `6cb9d67`).
+
 Naming: the layout's own mods are `leonasdev-<region>`, named after the part
 of the window they draw (sidebar, titlebar, statusbar), not after a feature,
 so new features fit under the same name. The prefix keeps them clear of
@@ -56,12 +68,34 @@ Herdr's shipped mod names. A new feature goes into its region's mod, or a new
 `leonasdev-<region>` mod for a new region.
 
 - `layouts/leonasdev.json`: `main` with the sidebar as the only navigation:
+  - sidebar (268px): top 46px is the shipped `sheet-side` (`part: top`: the
+    search field that opens the palette, the fold button); the list is
+    `leonasdev-sidebar`; the foot (32px) is `leonasdev-sidebar` with
+    `part: foot` (only Settings, at the right, no line above);
+  - a 1px `border` divider between the sidebar and the rest (root `divider`);
   - no tab bar: its block shows `leonasdev-titlebar` instead (34px);
-  - no agents list: the sidebar holds only `leonasdev-sidebar`;
-  - the status bar uses `leonasdev-statusbar`;
-  - pane headers use `leonasdev-pane`.
-  The Files / Changes panel is still in the layout but has no buttons for now.
+  - the sheet, as `main` 0.1.20 draws it but square (no `corners`, so the
+    focus line is square too) and with no margins: the tab block's panes are
+    joined by 1px lines (block background `border`, `gap: 1`), `veil: 0.15`,
+    `focus_lone: false`; headers are `leonasdev-pane` (30px,
+    `program_background`). `sheet-left-margin` stays at 0px: sheet-side's
+    hide shows it by id;
+  - the status bar (28px) uses `leonasdev-statusbar`, right under the sheet;
+  - `terminal_padding` [6, 6] (horizontal, vertical).
+  Settings > Look options: Pane gaps (main's, without its panel part; 4 / 8 /
+  12 make square cards), Sidebar button (rail or hide; read by sheet-side and
+  leonasdev-titlebar), Space marks (none / color / letter; leonasdev-sidebar),
+  Status bar (hides the `status` block), Tab time (leonasdev-sidebar).
 - `mods/leonasdev-sidebar/` (clone of `spaces`): one tree, machine → space → tab.
+  - With props `{ part: "foot" }` it draws only the sidebar's foot: the
+    Settings button (with Herdr's dot while an app update waits), and starts
+    none of the list's polling.
+  - Space marks (layout option, default none): a color dot or a letter square
+    before a space's name (not a worktree's), as sheet-side draws them, in the
+    space's color from shared `space.colors`; the rail shows them a size up.
+  - Folders read `~` on remote machines too: each connected machine's home is
+    asked once (`exec pwd` there) into shared `machine.homes`, which
+    leonasdev-pane reads as well (`home()` is this computer's only).
   - Machines: section headings in the shipped size and grey (11px, `dim`); a
     `border`-coloured line runs from the name to the status dot, with 10px
     above each but the first; only the status dot until hovered, then +
@@ -71,8 +105,8 @@ Herdr's shipped mod names. A new feature goes into its region's mod, or a new
     folded, the tab count and most urgent status (the old spinner / "Needs you"
     marks, at the row's end: there is no card there).
   - Tabs: one 13px, 34px-high row each, showing the tab's focused pane (else
-    its lead): its deck, label, folder for a shell, time (× on hover closes the
-    tab). Click shows the tab. No pointer cursor on tab or pane rows (only
+    its lead): its deck, label, folder for a shell, time (the Tab time option;
+    × on hover closes the tab). Click shows the tab. No pointer cursor on tab or pane rows (only
     buttons such as a machine's login Copy have one).
   - The deck, modelled on Rex: the tab's panes as program cards (26×20, glyph
     16px; Herdr's program table gives the tile colour and glyph colour, like the
@@ -97,15 +131,24 @@ Herdr's shipped mod names. A new feature goes into its region's mod, or a new
     panes are 12px further in.
   - Publishes the listed tab ids as shared `sidebar.tabs` and the agent order
     (`setAgentOrder`) in tree order.
-- `mods/leonasdev-titlebar/` (new): a thin bar with "space / tab" and the window
-  buttons; its block is `window_drag`.
+- `mods/leonasdev-titlebar/` (new): a thin bar with "machine / space / tab"
+  (the machine with its server / monitor icon) and the window buttons; its
+  block is `window_drag`. It stands in for main's tab bar on the sidebar:
+  while the sidebar is hidden it shows the Show sidebar button, and it moves
+  the sidebar between rail and hidden when the Sidebar button option changes.
+  `sidebar.js` is a copy of Herdr 0.1.20's `sheet-tabs/sidebar.js` (the same
+  file sheet-side uses): keep it in step when Herdr changes that file.
 - `mods/leonasdev-statusbar/` (clone of `workspace-status`): shows a solid `ZOOM` chip
   at the start of the status bar while the shown tab is zoomed, like tmux's
   Z flag. Click it to unzoom. While copy mode runs, a yellow `COPY` chip
-  (`ansi3` on `background`) comes before it.
-- `mods/leonasdev-pane/` (clone of `pane`): the pane header. In copy mode it
-  shows tmux's position, `[from_bottom/history]`, as a yellow chip at its right
-  (shared `copy-mode`).
+  (`ansi3` on `background`) comes before it. Then the branch and the agent
+  count; no machine (the titlebar has it) and no palette hint.
+- `mods/leonasdev-pane/` (clone of `pane`): the pane header: icon, name, folder
+  and its git branch (`~` for home, remote machines included), status. No line
+  under it. With the layout's `program_background`, a full-screen program's
+  background shows under it, with black or white text (as sheet-pane does).
+  In copy mode it shows tmux's position, `[from_bottom/history]`, as a yellow
+  chip at its right (shared `copy-mode`).
 
 ## Mods
 
