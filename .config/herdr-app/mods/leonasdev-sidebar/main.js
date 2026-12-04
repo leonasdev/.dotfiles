@@ -8,7 +8,7 @@
 
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle } from "gpui-base";
-import { spaces, machines, panes, agents, terminals, run, openOverlay, exec, hc, home, theme, shared, setShared, setAgentOrder, watchFolder, window, layout, layoutOptions, updates, props, checking, focused, nextCommand } from "herdr";
+import { spaces, machines, panes, agents, terminals, run, openOverlay, exec, hc, home, theme, shared, setShared, setAgentOrder, watchFolder, window, layout, layoutOptions, updates, props, checking, focused, nextCommand, settings } from "herdr";
 
 // A split tab opens its panes once the pointer has stayed this long on its row,
 // and folds them this long after the pointer leaves the row and them.
@@ -49,6 +49,10 @@ function find(node, id) {
   }
   return null;
 }
+
+// Pointer positions are window pixels; the list's sizes and scroll offsets are the
+// px written here, whatever the zoom.
+const zoom = () => settings()?.zoom || 1;
 
 // The sidebar's rail goes by its width, not a flag: dragging its edge narrows it too.
 const narrow = () => (find(layout(), "sidebar")?.size?.px ?? Infinity) < 160;
@@ -625,7 +629,8 @@ export default class Spaces extends View {
   // `depth`: a tab's indent, for drawing it in the drag card.
   press(kind, id, e, depth = 0) {
     if (e.local_position == null || this.drag) return;
-    this.pressed = { kind, id, depth, y: e.position.y, top: e.position.y - e.local_position.y };
+    const z = zoom();
+    this.pressed = { kind, id, depth, y: e.position.y / z, top: (e.position.y - e.local_position.y) / z };
   }
 
   // tmux-prefix's Ctrl+A Up / Down: the shown tab one place up or down in its
@@ -718,7 +723,8 @@ export default class Spaces extends View {
     const from = u.list.findIndex((x) => x.id === p.id);
     // Where the unit starts in the window: a space row's 4px margin is above its box.
     const unitTop = p.top - (p.kind === "space" ? 4 : 0);
-    const d = this.drag = { ...p, ...u, from, to: from, dy: 0, unitTop, folded: false, order: u.list.map((x) => x.id).join() };
+    const d = this.drag = { ...p, ...u, from, to: from, dy: 0, unitTop, folded: false, order: u.list.map((x) => x.id).join(),
+      scroll0: this.scroll.offset().y, scrolled: 0 };
     this.measure(d);
     // A space folds its tabs once its rows have been drawn ready to fold (with
     // their transition and full height), as a transition only runs on a change
@@ -764,17 +770,40 @@ export default class Spaces extends View {
       this.drop(cx);
       return;
     }
+    const z = zoom();
+    const y = e.position.y / z;
     let started = false;
     if (!this.drag) {
-      if (Math.abs(e.position.y - p.y) < DRAG_START) return;
+      if (Math.abs(y - p.y) < DRAG_START) return;
       if (!this.startDrag(cx)) return;
       started = true;
+      this.followScroll(this.drag, cx);
     }
     const d = this.drag;
+    d.pointer = y;
+    d.rootTop = (e.position.y - e.local_position.y) / z;
+    this.place(d, cx, started);
+  }
+
+  // Scrolling the list during a drag moves the rows under the pointer without a
+  // pointer move: no event says so (the list's own scrolling takes the wheel),
+  // so while a drag lasts its scroll position is looked at every 32 ms.
+  followScroll(d, cx) {
+    const look = (cx) => {
+      if (!cx || this.drag !== d || d.dropped) return;
+      if (this.scroll.offset().y - d.scroll0 !== d.scrolled) this.place(d, cx);
+      cx.timer.after(32, look);
+    };
+    cx.timer.after(32, look);
+  }
+
+  // Where the card is and where it would land. In the list's content, so a
+  // scroll since the press counts: the pointer has moved that far through it.
+  place(d, cx, started = false) {
     const f = d.list[d.from];
+    d.scrolled = this.scroll.offset().y - d.scroll0;
     // The card stays within its group: a tab in its space, a space in its machine.
-    d.dy = Math.max(-f.top, Math.min(d.total - f.top - f.h, e.position.y - p.y));
-    d.rootTop = e.position.y - e.local_position.y;
+    d.dy = Math.max(-f.top, Math.min(d.total - f.top - f.h, d.pointer - d.y + d.scrolled));
     // It lands past every unit whose middle it has crossed: its bottom edge for
     // those below, its top edge for those above. (Middle against middle never
     // passes the last one: the card stops where the two middles are equal.)
@@ -905,7 +934,7 @@ export default class Spaces extends View {
       .absolute()
       .left(7)
       .right(7)
-      .top(d.unitTop + (d.dropped ? this.offset(d.id) : d.dy) - d.rootTop - 1)
+      .top(d.unitTop - d.scrolled + (d.dropped ? this.offset(d.id) : d.dy) - d.rootTop - 1)
       // The transition has to be there before the drop: one first given in the
       // same draw as the change may not run. While dragging it is a single frame.
       .transition("top", d.dropped ? DROP : FOLLOW)

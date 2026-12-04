@@ -153,7 +153,11 @@ Herdr's shipped mod names. A new feature goes into its region's mod, or a new
     up). On release the card slides into the gap (180 ms), then
     `tab.move` / `space.move` is run, and the gap stays until the new order
     arrives. A lifted space folds its tabs away (180 ms) so only its row is
-    carried, and unfolds them where it lands. Heights come from the row
+    carried, and unfolds them where it lands. Positions are in the list's
+    content (pointer px divided by `settings().zoom`, plus how far the list has
+    scrolled since the press), so scrolling mid-drag keeps the card and its
+    landing place right; no event reports a scroll (the list takes the wheel),
+    so a drag looks at the scroll offset every 32 ms while it lasts. Heights come from the row
     constants and `tabHeight()` (a tab plus its shown helpers), not from
     measuring. Hover, the + / × buttons and split tabs' hover-open pause while
     a drag runs.
