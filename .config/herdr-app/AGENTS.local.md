@@ -143,6 +143,32 @@ Herdr's shipped mod names. A new feature goes into its region's mod, or a new
     panes are 12px further in.
   - Publishes the listed tab ids as shared `sidebar.tabs` and the agent order
     (`setAgentOrder`) in tree order.
+  - Drag to reorder: a tab among its space's tabs, a space (with its tabs and
+    worktrees; a worktree space itself doesn't drag) among its machine's
+    spaces. A press becomes a drag after 4px. The dragged rows become a
+    lifted card (border, `shadow_lg`) that follows the pointer, clamped to its
+    group; their place opens as a gap where they would land and the rows in
+    between slide out of the way (150 ms). A unit lands past each other one
+    whose middle its edge has crossed (bottom edge going down, top edge going
+    up). On release the card slides into the gap (180 ms), then
+    `tab.move` / `space.move` is run, and the gap stays until the new order
+    arrives. A lifted space folds its tabs away (180 ms) so only its row is
+    carried, and unfolds them where it lands. Heights come from the row
+    constants and `tabHeight()` (a tab plus its shown helpers), not from
+    measuring. Hover, the + / × buttons and split tabs' hover-open pause while
+    a drag runs.
+  - The card is a nested view (`DragCardView`, `cx.new`) so a pointer move
+    redraws only it (`cx.notify(this.card)`); the list (~10 ms a draw) is
+    drawn again only when the gap moves. A transition only runs on a change
+    after the draw that first gives it, hence the card's 1 ms `FOLLOW`
+    transition while dragging, the space fold starting 20 ms after the lift,
+    and the card's static wrapper layer.
+  - Commands `leonasdev-sidebar.tab-up` / `tab-down` (from tmux-prefix's
+    `C-a C-Up` / `C-Down`) move the shown tab one place in its space, no
+    wrapping, using the same machinery without a card: the row itself slides
+    and its neighbour goes the other way. Presses during the slide add up;
+    one `tab.move` is run when they stop. Where its rows aren't drawn (rail,
+    folded space or machine) the move is just made.
   - The list's scroll area has an id (`sidebar-list`): without one its
     scrollbar can't be dragged. Herdr reports its size now and then without a
     change: only a real change brings the active space back into view, or a
@@ -183,6 +209,12 @@ Herdr's shipped mod names. A new feature goes into its region's mod, or a new
 - `h` / `j` / `k` / `l` end a zoom before moving, like tmux's select-pane
   (`goPane` in `main.js`); `m` zooms.
 - `Enter` opens copy mode (`mod.open` copy-mode).
+- `c` makes the new tab last in its space, like tmux's new-window (`newTab`:
+  `tab.new`, then `tab.move` with no id, which moves the new, shown tab).
+  `ctrl-shift-t` (keys.json's plain `tab.new`) still puts it after the shown one.
+- `C-Up` / `C-Down` (repeatable) move the shown tab up / down in its space:
+  through `leonasdev-sidebar.tab-up` / `tab-down` when that sidebar shows (it
+  animates the move), else a plain `tab.move`.
 - `C-a C-a`, and keys typed in a repeat window, go to the program with
   `terminal.send_key` (keys.json syntax: `ctrl-a`, `shift-x`, `\`), not
   `hc keys`, which takes over a second to start here.

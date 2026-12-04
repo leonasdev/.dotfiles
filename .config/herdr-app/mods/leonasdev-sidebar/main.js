@@ -8,7 +8,7 @@
 
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle } from "gpui-base";
-import { spaces, machines, panes, agents, terminals, run, openOverlay, exec, hc, home, theme, shared, setShared, setAgentOrder, watchFolder, window, layout, layoutOptions, updates, props, checking } from "herdr";
+import { spaces, machines, panes, agents, terminals, run, openOverlay, exec, hc, home, theme, shared, setShared, setAgentOrder, watchFolder, window, layout, layoutOptions, updates, props, checking, focused, nextCommand } from "herdr";
 
 // A split tab opens its panes once the pointer has stayed this long on its row,
 // and folds them this long after the pointer leaves the row and them.
@@ -26,6 +26,20 @@ const TREE_STEP = 12;
 const UNFOLD = { duration: 180, easing: "ease-out" };
 // Shared: the sidebar's tab ids in the order it lists them.
 const TAB_ORDER = "sidebar.tabs";
+// Dragging to reorder (a space's tabs, a machine's spaces): a press becomes a
+// drag once the pointer has moved DRAG_START px. The dragged rows then follow the
+// pointer as a lifted card drawn over the list, while their place in the list
+// opens up where they would land and the rows in between slide out of the way.
+const DRAG_START = 4;
+const MAKE_ROOM = { duration: 150, easing: "ease-out" };
+// Released, the card settles into its place this way before the move is made.
+const FOLLOW = { duration: 1, easing: "linear" };
+const DROP = { duration: 180, easing: "ease-out" };
+// A dragged space folds its tabs (and its worktrees) away as it is lifted, so only
+// its row is carried, and unfolds them where it is dropped.
+const LIFT = { duration: 180, easing: "ease-out" };
+// A space row's height with the room above it (rowHeight() and its 4px margin).
+const SPACE_ROW = 26;
 
 function find(node, id) {
   if (node?.id === id) return node;
@@ -302,6 +316,24 @@ function agentStatus(t, status) {
   return div().size(7).mx(3).flex_none().rounded(4).border(1.5).border_color(t.idle ?? t.dim);
 }
 
+// The drag card is a view of its own, nested in the list: while a drag moves,
+// only it is drawn again, not the whole list (which takes ~10ms with a few dozen
+// rows). The list is drawn again only when the gap moves. The card finds its
+// sidebar through this map (a view's props are data, not the sidebar itself).
+const SIDEBARS = new Map();
+let sidebarKeys = 0;
+class DragCardView extends View {
+  init(props) {
+    this.key = props?.key;
+  }
+  render() {
+    // A layer that doesn't move, 0 high, with the card in it: a transition on the
+    // view's own outermost element doesn't run.
+    const card = SIDEBARS.get(this.key)?.dragCard(theme());
+    return div().id("drag-layer").absolute().top(0).left(0).right(0).h(0).when(Boolean(card), (el) => el.child(card));
+  }
+}
+
 export default class Spaces extends View {
   init(_props, cx) {
     // The sidebar's foot is this mod too (props { part: "foot" }): only the
@@ -320,8 +352,19 @@ export default class Spaces extends View {
     // worktree appears under its repo instead of jumping there.
     this.shown = new Set(spaces().map((s) => s.id));
     this.born = {};
-    this.pressed = null;
-    this.over = null;
+    this.pressed = null; // a press on a draggable row, until it is released or becomes a drag
+    this.drag = null; // the drag under way (see startDrag)
+    this.cardKey = ++sidebarKeys;
+    SIDEBARS.set(this.cardKey, this);
+    this.card = cx.new(DragCardView, { key: this.cardKey });
+    // Commands from keys and other mods (tmux-prefix): tab-up, tab-down.
+    cx.spawn(async (cx) => {
+      for (;;) {
+        const command = String(await nextCommand()).replace(/^leonasdev-sidebar\./, "");
+        if (command === "tab-up") this.keyMove(-1, cx);
+        else if (command === "tab-down") this.keyMove(1, cx);
+      }
+    });
     this.scroll = ScrollHandle.new(); // the list's position: the active space is brought into view through it
     this.activeAt = -1; // the active space's place among the list's children (headers and rows), -1 when not drawn
     this.machines = [];
@@ -350,6 +393,10 @@ export default class Spaces extends View {
     cx.timer.every(15000, cx => this.refreshMachines(cx));
     // Refresh only when the refs could have changed (see `due`).
     cx.timer.every(250, (cx) => this.checkNew(cx));
+  }
+
+  close() {
+    SIDEBARS.delete(this.cardKey);
   }
 
   checkNew(cx) {
@@ -567,6 +614,309 @@ export default class Spaces extends View {
     openOverlay({ mod: "menu", kind: "popup", width: 200, height: 260, props: { tab: "space", target: { id: w.id } } });
   }
 
+  // --- Dragging to reorder ---
+  //
+  // A press on a tab or space row is kept until the pointer moves DRAG_START px;
+  // then it is a drag. What moves is a unit: a tab (among its space's tabs), or a
+  // space with its tabs and worktrees (among its machine's spaces). The units'
+  // heights are known from the row constants, so the list doesn't have to be
+  // measured: only the pressed row's place, from the press itself.
+
+  // `depth`: a tab's indent, for drawing it in the drag card.
+  press(kind, id, e, depth = 0) {
+    if (e.local_position == null || this.drag) return;
+    this.pressed = { kind, id, depth, y: e.position.y, top: e.position.y - e.local_position.y };
+  }
+
+  // tmux-prefix's Ctrl+A Up / Down: the shown tab one place up or down in its
+  // space, sliding there as a drag would, with its neighbour going the other way
+  // (no card: the row itself moves). Presses during the slide add up; the move is
+  // made once they stop. Where its rows aren't drawn, the move is just made.
+  keyMove(step, cx) {
+    const d = this.drag;
+    if (d?.keyboard && !d.committing) {
+      d.to = Math.max(0, Math.min(d.list.length - 1, d.to + step));
+      this.keyCommitLater(d, cx);
+      cx.notify();
+      return;
+    }
+    if (d || this.pressed) return;
+    const id = focused()?.tab;
+    const w = spaces().find((s) => (s.tabs ?? []).some((c) => c.id === id));
+    if (!w) return;
+    const from = w.tabs.findIndex((c) => c.id === id);
+    const to = Math.max(0, Math.min(w.tabs.length - 1, from + step));
+    if (to === from) return;
+    const drawn = !narrow() && !this.spaceFolded.has(w.id) && !this.folded.has(w.machine ?? null);
+    if (!drawn) {
+      run("tab.move", { id, index: to + 1 });
+      return;
+    }
+    // Drawn first in place, with the rows' transition on, then moved: a
+    // transition only runs on a change that comes after it.
+    this.pressed = { kind: "tab", id, depth: 0 };
+    this.startDrag(cx);
+    this.pressed = null;
+    const k = this.drag;
+    if (!k) return;
+    k.keyboard = true;
+    cx.notify();
+    cx.timer.after(20, (cx) => {
+      if (!cx || this.drag !== k) return;
+      k.to = to;
+      this.keyCommitLater(k, cx);
+      cx.notify();
+    });
+  }
+
+  // The move is made when the slide is over and no other press came meanwhile.
+  keyCommitLater(d, cx) {
+    const at = (d.lastKey = Date.now());
+    cx.timer.after(MAKE_ROOM.duration, (cx) => {
+      if (!cx || this.drag !== d || d.lastKey !== at) return;
+      d.committing = true;
+      this.commit(d, cx);
+    });
+  }
+
+  // A click right after a drag ended on the row it started on isn't a click.
+  justDropped() {
+    return Date.now() - (this.droppedAt ?? 0) < 300;
+  }
+
+  // The units a drag moves among, top to bottom, each with its height.
+  units(kind, id) {
+    if (kind === "tab") {
+      const w = spaces().find((s) => (s.tabs ?? []).some((c) => c.id === id));
+      if (!w) return null;
+      return { space: w.id, list: w.tabs.map((c) => ({ id: c.id, h: this.tabHeight(c) })) };
+    }
+    const rows = this.rows ?? [];
+    const r = rows.find((x) => x.w.id === id);
+    if (!r || r.tree) return null;
+    const machine = r.w.machine ?? null;
+    const list = [];
+    for (const x of rows) {
+      if ((x.w.machine ?? null) !== machine) continue;
+      const h = SPACE_ROW + (this.spaceFolded.has(x.w.id) ? 0 : (x.w.tabs ?? []).reduce((n, c) => n + this.tabHeight(c), 0));
+      if (x.tree && list.length) {
+        list.at(-1).members.push(x);
+        list.at(-1).h += h;
+      } else list.push({ id: x.w.id, h, members: [x] });
+    }
+    return { machine, list };
+  }
+
+  startDrag(cx) {
+    const p = this.pressed;
+    const u = this.units(p.kind, p.id);
+    if (!u || u.list.length < 2) {
+      this.pressed = null;
+      return false;
+    }
+    for (const x of u.list) x.full = x.h;
+    const from = u.list.findIndex((x) => x.id === p.id);
+    // Where the unit starts in the window: a space row's 4px margin is above its box.
+    const unitTop = p.top - (p.kind === "space" ? 4 : 0);
+    const d = this.drag = { ...p, ...u, from, to: from, dy: 0, unitTop, folded: false, order: u.list.map((x) => x.id).join() };
+    this.measure(d);
+    // A space folds its tabs once its rows have been drawn ready to fold (with
+    // their transition and full height), as a transition only runs on a change
+    // that comes after it.
+    if (d.kind === "space") cx.timer.after(20, (cx) => {
+      if (!cx || this.drag !== d || d.dropped) return;
+      this.fold(d, true);
+      cx.notify();
+      cx.notify(this.card);
+    });
+    // Nothing opens or lights up under the pointer while it carries something.
+    this.expanded = null;
+    this.hoverTab = null;
+    this.hoverSpace = null;
+    return true;
+  }
+
+  // The units' places, top to bottom, with the dragged space folded or not.
+  measure(d) {
+    let top = 0;
+    for (const x of d.list) {
+      x.h = d.folded && x.id === d.id ? x.folded : x.full;
+      x.top = top;
+      top += x.h;
+    }
+    d.total = top;
+  }
+
+  fold(d, folded) {
+    const f = d.list[d.from];
+    // Folded, only its row is left (and its worktrees' 4px margins: a margin can't slide).
+    f.folded = SPACE_ROW + 4 * (f.members.length - 1);
+    d.folded = folded;
+    this.measure(d);
+  }
+
+  // Every pointer move in the window, seen from the sidebar's root.
+  pointerMove(e, cx) {
+    const p = this.pressed;
+    if (!p || this.drag?.dropped) return;
+    // Released where no release reached us (outside the window).
+    if (e.pressed_button !== "left") {
+      this.drop(cx);
+      return;
+    }
+    let started = false;
+    if (!this.drag) {
+      if (Math.abs(e.position.y - p.y) < DRAG_START) return;
+      if (!this.startDrag(cx)) return;
+      started = true;
+    }
+    const d = this.drag;
+    const f = d.list[d.from];
+    // The card stays within its group: a tab in its space, a space in its machine.
+    d.dy = Math.max(-f.top, Math.min(d.total - f.top - f.h, e.position.y - p.y));
+    d.rootTop = e.position.y - e.local_position.y;
+    // It lands past every unit whose middle it has crossed: its bottom edge for
+    // those below, its top edge for those above. (Middle against middle never
+    // passes the last one: the card stops where the two middles are equal.)
+    const top = f.top + d.dy;
+    const middle = (x) => x.top + x.h / 2;
+    const down = d.list.filter((x, i) => i > d.from && middle(x) < top + f.h).length;
+    const up = d.list.filter((x, i) => i < d.from && middle(x) > top).length;
+    const to = d.from + down - up;
+    if (started || to !== d.to) cx.notify();
+    d.to = to;
+    cx.notify(this.card);
+  }
+
+  // Released: the card first slides into the gap (or back to where it was), then
+  // the move is made, then the list ends the drag when it draws the new order
+  // (settleDrag). Until then the gap stays open, so nothing jumps in between.
+  drop(cx) {
+    const d = this.drag;
+    this.pressed = null;
+    if (!d || d.dropped) return;
+    this.droppedAt = Date.now();
+    d.dropped = true;
+    if (d.folded) {
+      this.fold(d, false);
+      cx.notify();
+    }
+    cx.notify(this.card);
+    cx.timer.after(DROP.duration, (cx) => this.commit(d, cx));
+  }
+
+  // Makes the move a drag (or a keyboard move) ended in, once its animation is
+  // over, and ends the drag when the list draws the new order (settleDrag).
+  commit(d, cx) {
+    if (!cx || this.drag !== d) return;
+    if (d.to === d.from) {
+      this.drag = null;
+      cx.notify();
+      cx.notify(this.card);
+      return;
+    }
+    if (d.kind === "tab") run("tab.move", { id: d.id, index: d.to + 1 });
+    else {
+      // Before the space it lands above, or after the last row (a worktree) of the one it lands below.
+      const order = spaces().map((s) => s.id);
+      const target = d.list[d.to];
+      const index = order.indexOf(d.to > d.from ? target.members.at(-1).w.id : target.id);
+      if (index >= 0) run("space.move", { id: d.id, index: index + 1 });
+    }
+    // The card is told here, as a view can't be told to draw while another is
+    // drawing. Should the new order never come, the drag ends after a second anyway.
+    const start = Date.now();
+    const watch = (cx) => {
+      if (!cx) return;
+      if (this.drag === d && Date.now() - start < 1000) {
+        cx.timer.after(30, watch);
+        return;
+      }
+      if (this.drag === d) this.drag = null;
+      cx.notify();
+      cx.notify(this.card);
+    };
+    cx.timer.after(30, watch);
+  }
+
+
+  // Ends a dropped drag once the new order is there, and a drag whose list changed
+  // under it (a tab closed meanwhile). Runs in render, before rows are drawn.
+  settleDrag() {
+    const d = this.drag;
+    if (!d) return;
+    const now = this.units(d.kind, d.id)?.list.map((x) => x.id).join();
+    if (now === d.order) return;
+    this.drag = null;
+    if (!d.dropped) this.pressed = null;
+  }
+
+  // How far a unit's rows are moved while dragging: the dragged one's (an empty
+  // gap) to where it will land, the ones it has passed by its height the other way.
+  offset(id) {
+    const d = this.drag;
+    const i = d.list.findIndex((x) => x.id === id);
+    const sum = (a, b) => d.list.slice(a, b).reduce((n, x) => n + x.h, 0);
+    if (i === d.from) return d.to > d.from ? sum(d.from + 1, d.to + 1) : -sum(d.to, d.from);
+    if (d.from < i && i <= d.to) return -d.list[d.from].h;
+    if (d.to <= i && i < d.from) return d.list[d.from].h;
+    return 0;
+  }
+
+  // One of a unit's rows in the list, moved for the drag under way.
+  // `fold`: the row's height, for the dragged space's rows that fold away (all
+  // but its own row).
+  makeRoom(el, kind, id, fold = null) {
+    const d = this.drag;
+    if (!d || d.kind !== kind || !d.list.some((x) => x.id === id)) return el;
+    el = el.relative().top(this.offset(id)).transition("top", MAKE_ROOM);
+    if (id !== d.id || d.keyboard) return el;
+    el = el.opacity(0);
+    return fold == null ? el : el.h(d.folded ? 0 : fold).overflow_hidden().transition("height", LIFT);
+  }
+
+  // The dragged unit, lifted: a card over the list that follows the pointer, and
+  // settles into the gap when dropped.
+  dragCard(t) {
+    const d = this.drag;
+    if (!d || d.rootTop == null) return null;
+    let rows;
+    if (d.kind === "tab") {
+      const w = spaces().find((s) => s.id === d.space);
+      const tab = w?.tabs?.find((c) => c.id === d.id);
+      if (!tab) return null;
+      rows = [this.tabRow(w, tab, t, d.depth, true)];
+    } else {
+      const f = d.list[d.from];
+      const [head, ...worktrees] = f.members;
+      rows = [this.row(head, t, true), v_flex()
+        .id("drag-card-fold")
+        .flex_none()
+        .overflow_hidden()
+        .h(d.folded ? 0 : f.full - SPACE_ROW)
+        .opacity(d.folded ? 0 : 1)
+        .transition("height", LIFT)
+        .transition("opacity", LIFT)
+        .children([...this.tabRows(head.w, t, 0, true), ...worktrees.flatMap((r) => [this.row(r, t, true), ...this.tabRows(r.w, t, TREE_STEP, true)])])];
+    }
+    // The card's 1px border sits just outside the rows, so they keep their place.
+    return v_flex()
+      .id("drag-card")
+      .absolute()
+      .left(7)
+      .right(7)
+      .top(d.unitTop + (d.dropped ? this.offset(d.id) : d.dy) - d.rootTop - 1)
+      // The transition has to be there before the drop: one first given in the
+      // same draw as the change may not run. While dragging it is a single frame.
+      .transition("top", d.dropped ? DROP : FOLLOW)
+      .rounded(9)
+      .border_1()
+      .border_color(t.border)
+      .bg(t.chrome)
+      .shadow_lg()
+      .children(rows);
+  }
+
   orderingDue(now) {
     return this.ordering && now - this.ordering.at >= 1000
       && this.ordering.machines.every(name => machines().some(m => m.name === name && m.layout === "ready"));
@@ -615,8 +965,16 @@ export default class Spaces extends View {
   // The rows, under a header per machine once one isn't this computer.
   grouped(t, collapsed) {
     const rows = this.ordered();
+    this.rows = rows;
+    this.settleDrag();
+    // Each row's unit when spaces are dragged: a worktree goes with its repo's space.
+    const unit = {};
+    let lead = null;
+    for (const r of rows) unit[r.w.id] = r.tree && lead ? lead : (lead = r.w.id);
     // A space's row, then its agents' rows (not on the rail).
-    const draw = (r) => (collapsed ? [this.compact(r, t)] : [this.row(r, t), ...this.tabRows(r.w, t, r.tree ? TREE_STEP : 0)]);
+    const draw = (r) => (collapsed ? [this.compact(r, t)]
+      : [this.makeRoom(this.row(r, t), "space", unit[r.w.id], r.tree ? rowHeight() : null),
+        ...this.tabRows(r.w, t, r.tree ? TREE_STEP : 0).map((el, i) => this.makeRoom(el, "space", unit[r.w.id], this.tabHeight(r.w.tabs[i])))]);
     // Rows drawn, and where the active space's row lands among them.
     const flat = (rs) => {
       const items = [];
@@ -752,62 +1110,40 @@ export default class Spaces extends View {
       .when(g.behind > 0, (el) => el.child(div().flex_none().text_color(t.ansi1).child(`\u2193${g.behind}`)));
   }
 
-  // A space is a folder: its row folds its tabs (click), and keeps the shipped
-  // drag to reorder and right-click menu. Folded, it says how many tabs and its
-  // most urgent agent status. Hovered, a + makes a new tab in it.
-  row({ w, i, g, tree }, t) {
+  // A space is a folder: its row folds its tabs (click), drags to reorder (with its
+  // tabs and worktrees) among its machine's spaces, and has the right-click menu.
+  // Folded, it says how many tabs and its most urgent agent status. Hovered, a +
+  // makes a new tab in it. `ghost`: drawn in the drag card, without handlers.
+  row({ w, g, tree }, t, ghost = false) {
     const folded = this.spaceFolded.has(w.id);
-    const hovered = this.hoverSpace === w.id;
-    const fromIndex = this.pressed === null ? -1 : spaces().findIndex(s => s.id === this.pressed);
+    const hovered = !ghost && !this.drag && this.hoverSpace === w.id;
     const loud = w.status === "blocked" || w.status === "done" || w.status === "working";
     return v_flex()
       .relative()
-      .id(`space-${w.id}`)
+      .id(`${ghost ? "ghost-" : ""}space-${w.id}`)
       .px(8)
       .h(rowHeight({ tree }))
       .mt(4)
       .flex_none()
       .justify_center()
       .rounded(6)
-      .hover((s) => s.bg(t.hover))
-      .on_hover((on, cx) => {
-        if (on) this.hoverSpace = w.id;
-        else if (this.hoverSpace === w.id) this.hoverSpace = null;
-        cx.notify();
-      })
-      .when(this.pressed === w.id && this.over !== w.id, (el) => el.opacity(0.5))
-      .when(this.pressed !== null && this.over === w.id && this.pressed !== w.id, (el) => el.child(
-        div().absolute().left(0).right(0).h(2).bg(t.accent)
-          .when(fromIndex < i, line => line.bottom(0))
-          .when(fromIndex > i, line => line.top(0)),
-      ))
-      .on_mouse_down("left", () => {
-        this.pressed = w.id;
-        this.over = w.id;
-      })
-      .on_mouse_move((_e, cx) => {
-        const source = spaces().find(s => s.id === this.pressed);
-        const over = source && (source.machine ?? null) === (w.machine ?? null) ? w.id : null;
-        if (this.pressed !== null && this.over !== over) {
-          this.over = over;
+      .when(!ghost && !this.drag, (el) => el.hover((s) => s.bg(t.hover)))
+      .when(!ghost, (el) => el
+        .on_hover((on, cx) => {
+          if (this.drag) return;
+          if (on) this.hoverSpace = w.id;
+          else if (this.hoverSpace === w.id) this.hoverSpace = null;
           cx.notify();
-        }
-      })
-      .on_mouse_up("left", (_e, cx) => {
-        const from = this.pressed;
-        const over = this.over;
-        this.pressed = null;
-        this.over = null;
-        if (from !== null && over === w.id && from !== w.id) {
-          const index = spaces().findIndex(s => s.id === w.id);
-          if (index !== -1) run("space.move", { id: from, index: index + 1 });
-        } else if (from === w.id) {
+        })
+        // A worktree goes where its repo's space goes: only that one drags.
+        .when(!tree, (el) => el.on_mouse_down("left", (e) => this.press("space", w.id, e)))
+        .on_click((_e, cx) => {
+          if (this.justDropped()) return;
           folded ? this.spaceFolded.delete(w.id) : this.spaceFolded.add(w.id);
           localStorage.setItem("spaces.folded", JSON.stringify([...this.spaceFolded]));
-        }
-        cx.notify();
-      })
-      .on_mouse_down("right", () => this.menu(w))
+          cx.notify();
+        })
+        .on_mouse_down("right", () => this.menu(w)))
       .child(
         h_flex()
           .gap(9)
@@ -938,7 +1274,7 @@ export default class Spaces extends View {
     if (over) {
       if (this.expanded === tab.id) return;
       cx.timer.after(EXPAND_MS, (cx) => {
-        if (this.onGroup !== tab.id) return;
+        if (this.onGroup !== tab.id || this.drag) return;
         this.expanded = tab.id;
         cx?.notify();
       });
@@ -977,13 +1313,13 @@ export default class Spaces extends View {
   // One helper under its tab: the tree's lines, its card with its status dot, its
   // name. Without a pane a click peeks at it (keep it from the peek for a pane);
   // kept in a tab of its own, an ↗ says so and a click goes to it.
-  helperRow(t, { terminal: k, status, lines, pane }, depth) {
+  helperRow(t, { terminal: k, status, lines, pane }, depth, ghost = false) {
     const line = (kind) => div().relative().w(9).h_full().mr(4).flex_none()
       // A branch going on (├ │) runs the row's full height; ├ and └ turn toward the card.
       .when(kind === "├" || kind === "│", (el) => el.child(div().absolute().left(0).top(-4).h(PANE_ROW + 4).border_l(1.5).border_color(t.input)))
       .when(kind === "├" || kind === "└", (el) => el.child(div().absolute().left(0).top(-4).w(9).h(16).border_l(1.5).border_b(1.5).rounded_bl(6).border_color(t.input)));
     return h_flex()
-      .id(`helper-${k.address}`)
+      .id(`${ghost ? "ghost-" : ""}helper-${k.address}`)
       .pl(PANE_INDENT + depth)
       .pr(8)
       .h(PANE_ROW)
@@ -991,11 +1327,12 @@ export default class Spaces extends View {
       .items_center()
       .rounded(8)
       .text_size(12)
-      .hover((s) => s.bg(t.hover))
-      .tooltip(pane ? `${k.address} · in a tab of its own` : k.address)
-      .on_click(() => pane ? run("pane.focus", { pane: pane.pane }) : run("terminal.peek", { terminal: k.address }))
+      .when(!ghost, (el) => el
+        .hover((s) => s.bg(t.hover))
+        .tooltip(pane ? `${k.address} · in a tab of its own` : k.address)
+        .on_click(() => pane ? run("pane.focus", { pane: pane.pane }) : run("terminal.peek", { terminal: k.address })))
       .children(lines.map(line))
-      .child(div().flex_none().mr(7).child(deck(`helper-${k.address}`, [{ pane: k.address, program: k.program }], t, PANE_CARD, status)))
+      .child(div().flex_none().mr(7).child(deck(`${ghost ? "ghost-" : ""}helper-${k.address}`, [{ pane: k.address, program: k.program }], t, PANE_CARD, status)))
       .child(div().min_w(0).flex_initial().truncate().text_color(t.muted).child(k.name || k.template || k.program?.name || k.address))
       .when(Boolean(pane), (el) => el.child(div().flex_none().ml(5).text_size(11).text_color(t.dim).child("↗")));
   }
@@ -1027,106 +1364,133 @@ export default class Spaces extends View {
   // its deck of panes with the tab's most urgent status as a dot, label, folder
   // for a shell, time since its last change. Resting the pointer on a split tab
   // opens it: its deck folds down to the front card and its other panes are listed under it.
-  // Click to show the tab; hovered, an × closes it.
+  // Click to show the tab; hovered, an × closes it; drag to move it in its space.
   // `depth`: how much further in this space's rows sit (a worktree's: TREE_STEP).
-  tabRows(w, t, depth = 0) {
+  // `ghost`: drawn in the drag card (no handlers, not counted in the list's orders).
+  tabRows(w, t, depth = 0, ghost = false) {
     if (this.spaceFolded.has(w.id)) return [];
-    const info = this.tabInfo;
     return (w.tabs ?? []).map((tab) => {
-      const ps = info.byTab.get(tab.id) ?? [];
-      const many = ps.length > 1;
-      const shown = this.shownPane(tab.id);
-      for (const a of info.agentsByTab.get(tab.id) ?? []) this.order.push(a.address);
+      if (ghost) return this.tabRow(w, tab, t, depth, true);
+      for (const a of this.tabInfo.agentsByTab.get(tab.id) ?? []) this.order.push(a.address);
       this.tabOrder.push(tab.id);
-      const { label, where } = this.paneLabel(tab, shown, many, w.machine ?? null);
-      const on = w.active && tab.active;
-      const helpers = info.helpersByTab.get(tab.id) ?? [];
-      const forced = helpers.some((h) => h.status === "blocked");
-      const helpersFolded = !forced && (this.helpersFolded[tab.id] ?? layoutOptions().helpers === "folded");
-      // The tab's status counts its helpers' (a finished helper is only idle).
-      const status = mostUrgent([tab.status, ...helpers.map((h) => h.status === "done" ? "idle" : h.status)]);
-      const loud = on || status === "blocked" || status === "done";
-      // The deck: the shown pane, then the rest by recent focus, then in tab order.
-      const rank = (p) => { const i = (this.focusOrder[tab.id] ?? []).indexOf(p.pane); return i < 0 ? Infinity : i; };
-      const cards = shown ? [shown, ...ps.filter((p) => p !== shown).sort((a, b) => rank(a) - rank(b))] : ps;
-      // Opened, the row stands for the front card alone and the rest are listed
-      // under it, in the deck's order: as if dealt out of it.
-      const rest = cards.slice(1);
-      const when = (shown?.terminal && this.changed[shown.terminal]?.at) || tab.changed_at;
-      const hovered = this.hoverTab === tab.id;
-      const open = many && this.expanded === tab.id;
-      const row = h_flex()
-        .id(`tab-${tab.id}`)
-        .pl(TAB_INDENT + depth)
-        .pr(8)
-        .h(TAB_ROW)
-        .flex_none()
-        .gap(7)
-        .items_center()
-        .rounded(8)
-        .text_size(13)
-        .when(on, (el) => el.bg(t.selected))
-        .when(!on, (el) => el.hover((s) => s.bg(t.hover)))
+      return this.makeRoom(this.tabRow(w, tab, t, depth), "tab", tab.id);
+    });
+  }
+
+  // A tab's helpers: listed under it unless folded (as I last chose, else the
+  // layout's Helpers option); one that needs you keeps them shown.
+  helpersOf(tab) {
+    const list = this.tabInfo?.helpersByTab.get(tab.id) ?? [];
+    const forced = list.some((h) => h.status === "blocked");
+    const folded = !forced && (this.helpersFolded[tab.id] ?? layoutOptions().helpers === "folded");
+    return { list, forced, folded };
+  }
+
+  // A tab's height in the list: its row and its shown helpers (an open split
+  // tab's panes don't count: they fold while anything is dragged).
+  tabHeight(tab) {
+    const { list, folded } = this.helpersOf(tab);
+    return TAB_ROW + (folded ? 0 : list.length * PANE_ROW);
+  }
+
+  tabRow(w, tab, t, depth = 0, ghost = false) {
+    const info = this.tabInfo;
+    const ps = info.byTab.get(tab.id) ?? [];
+    const many = ps.length > 1;
+    const shown = this.shownPane(tab.id);
+    const { label, where } = this.paneLabel(tab, shown, many, w.machine ?? null);
+    const on = w.active && tab.active;
+    const { list: helpers, forced, folded: helpersFolded } = this.helpersOf(tab);
+    // The tab's status counts its helpers' (a finished helper is only idle).
+    const status = mostUrgent([tab.status, ...helpers.map((h) => h.status === "done" ? "idle" : h.status)]);
+    const loud = on || status === "blocked" || status === "done";
+    // The deck: the shown pane, then the rest by recent focus, then in tab order.
+    const rank = (p) => { const i = (this.focusOrder[tab.id] ?? []).indexOf(p.pane); return i < 0 ? Infinity : i; };
+    const cards = shown ? [shown, ...ps.filter((p) => p !== shown).sort((a, b) => rank(a) - rank(b))] : ps;
+    // Opened, the row stands for the front card alone and the rest are listed
+    // under it, in the deck's order: as if dealt out of it.
+    const rest = cards.slice(1);
+    const when = (shown?.terminal && this.changed[shown.terminal]?.at) || tab.changed_at;
+    const hovered = !ghost && !this.drag && this.hoverTab === tab.id;
+    const open = !ghost && many && this.expanded === tab.id;
+    // The drag card's copy has ids of its own: its cards mustn't share motion with the list's.
+    const key = ghost ? `ghost-${tab.id}` : tab.id;
+    const row = h_flex()
+      .id(`tab-${key}`)
+      .pl(TAB_INDENT + depth)
+      .pr(8)
+      .h(TAB_ROW)
+      .flex_none()
+      .gap(7)
+      .items_center()
+      .rounded(8)
+      .text_size(13)
+      .when(on, (el) => el.bg(t.selected))
+      .when(!on && !ghost && !this.drag, (el) => el.hover((s) => s.bg(t.hover)))
+      .when(!ghost, (el) => el
         .on_hover((over, cx) => {
+          if (this.drag) return;
           if (over) this.hoverTab = tab.id;
           else if (this.hoverTab === tab.id) this.hoverTab = null;
           cx.notify();
         })
-        .on_click(() => run("tab.select", { id: tab.id }))
-        .on_mouse_down("right", () => openOverlay({ mod: "menu", kind: "popup", width: 200, height: 260, props: { tab: "tab", target: { id: tab.id } } }))
-        // Its dot: the tab's most urgent status, whichever pane it comes from.
-        .child(deck(tab.id, cards, t, TAB_CARD, status, on ? t.selected : t.chrome, open))
-        .child(h_flex().flex_1().min_w(0).gap(6).items_center()
-          .child(div().min_w(0).flex_initial().truncate().text_color(loud ? t.foreground : t.muted).when(on, (el) => el.font_medium()).child(label))
-          .when(Boolean(where), (el) => el.child(div().min_w(0).flex_1().truncate().text_size(11.5).text_color(t.dim).child(where))))
-        // Its helpers' fold: the arrow, and while folded their count, in the most
-        // urgent helper's colour. One that needs you keeps them shown.
-        .when(helpers.length > 0, (el) => el.child(h_flex().id(`tab-helpers-${tab.id}`).flex_none().h(18).px(3).gap(2).items_center().rounded(4)
-          .text_size(11.5).text_color(helpersFolded ? t[mostUrgent(helpers.map((h) => h.status))] ?? t.dim : t.dim)
-          .when(!forced, (b) => b.hover((s) => s.bg(t.hover).text_color(t.foreground))
-            .tooltip(helpersFolded ? "Show helpers" : "Hide helpers")
-            .on_click((_e, cx) => { cx.stop_propagation(); this.toggleHelpers(tab.id, !helpersFolded); cx.notify(); }))
-          .child(svg(`mods/workspace-chrome/chevron-${helpersFolded ? "right" : "down"}.svg`).size(11))
-          .when(helpersFolded, (b) => b.child(String(helpers.length)))))
-        // The time and, on hover, the × share one fixed slot, so the label keeps
-        // its width when the pointer comes onto the row.
-        .child(h_flex().w(26).flex_none().justify_end().items_center()
-          .when(hovered, (el) => el.child(div().id(`tab-close-${tab.id}`).flex_none().p(2).rounded(4).text_color(t.dim)
-            .hover((s) => s.bg(t.hover).text_color(t.foreground))
-            .tooltip("Close tab")
-            .on_click((_e, cx) => { cx.stop_propagation(); run("tab.close", { id: tab.id }); })
-            .child(svg("mods/workspace-chrome/x.svg").size(12))))
-          .when(!hovered && Boolean(when) && layoutOptions().tab_time !== false, (el) => el.child(div().flex_none().text_size(11).text_color(t.dim).child(duration(info.now - when)))));
-      // Its helpers, under the tab and its open panes, outside their hover area;
-      // they slide open and shut like the panes.
-      const withHelpers = (el) => !helpers.length ? el : v_flex().id(`tab-block-${tab.id}`).flex_none()
-        .child(el)
-        .child(v_flex()
-          .id(`tab-helper-list-${tab.id}`)
-          .flex_none()
-          .overflow_hidden()
-          .h(helpersFolded ? 0 : helpers.length * PANE_ROW)
-          .opacity(helpersFolded ? 0 : 1)
-          .transition("height", UNFOLD)
-          .transition("opacity", UNFOLD)
-          .children(helpers.map((h) => this.helperRow(t, h, depth))));
-      if (!many) return withHelpers(row);
-      return withHelpers(v_flex()
-        .id(`tab-group-${tab.id}`)
+        .on_mouse_down("left", (e) => this.press("tab", tab.id, e, depth))
+        .on_click(() => { if (!this.justDropped()) run("tab.select", { id: tab.id }); })
+        .on_mouse_down("right", () => openOverlay({ mod: "menu", kind: "popup", width: 200, height: 260, props: { tab: "tab", target: { id: tab.id } } })))
+      // Its dot: the tab's most urgent status, whichever pane it comes from.
+      .child(deck(key, cards, t, TAB_CARD, status, on ? t.selected : t.chrome, open))
+      .child(h_flex().flex_1().min_w(0).gap(6).items_center()
+        .child(div().min_w(0).flex_initial().truncate().text_color(loud ? t.foreground : t.muted).when(on, (el) => el.font_medium()).child(label))
+        .when(Boolean(where), (el) => el.child(div().min_w(0).flex_1().truncate().text_size(11.5).text_color(t.dim).child(where))))
+      // Its helpers' fold: the arrow, and while folded their count, in the most
+      // urgent helper's colour. One that needs you keeps them shown.
+      .when(helpers.length > 0, (el) => el.child(h_flex().id(`tab-helpers-${key}`).flex_none().h(18).px(3).gap(2).items_center().rounded(4)
+        .text_size(11.5).text_color(helpersFolded ? t[mostUrgent(helpers.map((h) => h.status))] ?? t.dim : t.dim)
+        .when(!forced && !ghost, (b) => b.hover((s) => s.bg(t.hover).text_color(t.foreground))
+          .tooltip(helpersFolded ? "Show helpers" : "Hide helpers")
+          .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+          .on_click((_e, cx) => { cx.stop_propagation(); this.toggleHelpers(tab.id, !helpersFolded); cx.notify(); }))
+        .child(svg(`mods/workspace-chrome/chevron-${helpersFolded ? "right" : "down"}.svg`).size(11))
+        .when(helpersFolded, (b) => b.child(String(helpers.length)))))
+      // The time and, on hover, the × share one fixed slot, so the label keeps
+      // its width when the pointer comes onto the row.
+      .child(h_flex().w(26).flex_none().justify_end().items_center()
+        .when(hovered, (el) => el.child(div().id(`tab-close-${tab.id}`).flex_none().p(2).rounded(4).text_color(t.dim)
+          .hover((s) => s.bg(t.hover).text_color(t.foreground))
+          .tooltip("Close tab")
+          .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+          .on_click((_e, cx) => { cx.stop_propagation(); run("tab.close", { id: tab.id }); })
+          .child(svg("mods/workspace-chrome/x.svg").size(12))))
+        .when(!hovered && Boolean(when) && layoutOptions().tab_time !== false, (el) => el.child(div().flex_none().text_size(11).text_color(t.dim).child(duration(info.now - when)))));
+    // Its helpers, under the tab and its open panes, outside their hover area;
+    // they slide open and shut like the panes.
+    const withHelpers = (el) => !helpers.length ? el : v_flex().id(`tab-block-${key}`).flex_none()
+      .child(el)
+      .child(v_flex()
+        .id(`tab-helper-list-${key}`)
         .flex_none()
-        .on_hover((over, cx) => this.hoverGroup(tab, over, cx))
-        .child(row)
-        // Always there, 0 high when folded, so opening and folding slide (natively).
-        .child(v_flex()
-          .id(`tab-pane-list-${tab.id}`)
-          .flex_none()
-          .overflow_hidden()
-          .h(open ? rest.length * PANE_ROW : 0)
-          .opacity(open ? 1 : 0)
-          .transition("height", UNFOLD)
-          .transition("opacity", UNFOLD)
-          .children(rest.map((p) => this.paneRow(tab, p, t, cards, depth, w.machine ?? null)))));
-    });
+        .overflow_hidden()
+        .h(helpersFolded ? 0 : helpers.length * PANE_ROW)
+        .opacity(helpersFolded ? 0 : 1)
+        .transition("height", UNFOLD)
+        .transition("opacity", UNFOLD)
+        .children(helpers.map((h) => this.helperRow(t, h, depth, ghost))));
+    if (!many || ghost) return withHelpers(row);
+    return withHelpers(v_flex()
+      .id(`tab-group-${tab.id}`)
+      .flex_none()
+      .on_hover((over, cx) => this.hoverGroup(tab, over, cx))
+      .child(row)
+      // Always there, 0 high when folded, so opening and folding slide (natively).
+      .child(v_flex()
+        .id(`tab-pane-list-${tab.id}`)
+        .flex_none()
+        .overflow_hidden()
+        .h(open ? rest.length * PANE_ROW : 0)
+        .opacity(open ? 1 : 0)
+        .transition("height", UNFOLD)
+        .transition("opacity", UNFOLD)
+        .children(rest.map((p) => this.paneRow(tab, p, t, cards, depth, w.machine ?? null)))));
   }
 
   compact({ w, i }, t) {
@@ -1191,7 +1555,11 @@ export default class Spaces extends View {
       this.revealedAt = this.activeAt;
       if (this.activeAt >= 0) this.scroll.scroll_to_item(this.activeAt);
     }
-    return v_flex().size_full().min_h(0).bg(t.chrome).text_size(13)
+    return v_flex().id("sidebar-root").relative().size_full().min_h(0).bg(t.chrome).text_size(13)
+      // A drag keeps following the pointer wherever it goes in the window.
+      .when(!collapsed, (el) => el
+        .on_window_mouse_move((e, cx) => this.pointerMove(e, cx))
+        .on_window_mouse_up("left", (_e, cx) => this.drop(cx)))
       // No "Spaces" title: the machines head the list, and each one's + makes a space there.
       // The rail keeps its + (it has no room for the machines' hover +).
       .when(collapsed, el => el.child(h_flex().h(31).items_center().justify_center().text_color(t.dim)
@@ -1210,7 +1578,8 @@ export default class Spaces extends View {
           this.listSize = { width: size.width, height: size.height };
           if (this.activeAt >= 0) { this.scroll.scroll_to_item(this.activeAt); cx.notify(); }
         })
-        .on_mouse_up("left", (_e, cx) => { this.pressed = null; cx.notify(); })
-        .children(list));
+        .children(list))
+      // Drawn last: over the list.
+      .when(!collapsed, (el) => el.child(this.card));
   }
 }
