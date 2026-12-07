@@ -6,10 +6,47 @@
 // Click: focus the pane. With the header's "program_background" on, a full-screen
 // program's own background shows under it (as Herdr 0.1.20's sheet-pane does),
 // with black or white text, whichever reads better on it.
+// A pane on another machine also gets a transfer button: it opens the layout's
+// "transfer" block (the remote-transfer mod) for this pane, or closes it when it
+// already shows this pane; while it does, the button stays shown, in the accent.
+// The panel belongs to the pane's tab: it hides itself on another tab, and this
+// header shows it again when its tab comes back (shared "remote-transfer.open").
+// While the pane has transfers under way ("remote-transfer.busy"), the button
+// stays shown as a spinner.
 
 import { View, div, svg, image } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { panes, props, run, theme, home, shared, spaces } from "herdr";
+import { panes, props, run, theme, home, shared, setShared, spaces, layout, focused } from "herdr";
+
+// remote-transfer's panel, as that mod opens it (keep the two in step).
+const TRANSFER = "transfer";
+const TRANSFER_TARGET = "remote-transfer.target";
+const TRANSFER_OPENED = "remote-transfer.opened";
+const TRANSFER_OPEN = "remote-transfer.open";
+const TRANSFER_BUSY = "remote-transfer.busy";
+
+function findNode(node, id) {
+  if (node?.id === id) return node;
+  for (const child of node?.children ?? []) {
+    const found = findNode(child, id);
+    if (found) return found;
+  }
+  return null;
+}
+
+function toggleTransfer(pane) {
+  const block = findNode(layout(), TRANSFER);
+  if (!block) return;
+  if (!block.hidden && shared(TRANSFER_TARGET) === pane) {
+    setShared(TRANSFER_OPEN, null);
+    run("layout.hide", { id: TRANSFER });
+  } else {
+    setShared(TRANSFER_TARGET, pane);
+    setShared(TRANSFER_OPEN, pane);
+    setShared(TRANSFER_OPENED, Date.now());
+    if (block.hidden) run("layout.show", { id: TRANSFER });
+  }
+}
 
 function icon(p, size, color) {
   if (!p?.icon) return null;
@@ -85,6 +122,14 @@ export default class Pane extends View {
     const copy = shared("copy-mode");
     const results = copy?.results == null ? "" : `  (${copy.results} ${copy.results === 1 ? "result" : "results"})`;
     const position = copy?.pane === pane ? `[${copy.from_bottom}/${copy.history}]${results}` : null;
+    // The transfer button: on another machine's terminals, where the layout has the panel.
+    const transfer = machine && p.terminal ? findNode(layout(), TRANSFER) : null;
+    const transferring = Boolean(transfer && !transfer.hidden && shared(TRANSFER_TARGET) === pane);
+    const busy = Boolean(transfer) && (shared(TRANSFER_BUSY) ?? []).includes(pane);
+    // Back on this pane's tab with its panel open: show the panel again.
+    if (transfer?.hidden && shared(TRANSFER_OPEN) === pane && focused()?.tab === p.tab) {
+      run("layout.show", { id: TRANSFER });
+    }
     return h_flex()
       .id(`pane-head-${pane}`)
       .size_full()
@@ -103,6 +148,19 @@ export default class Pane extends View {
       .when(st === "done", el => el.child(div().size(7).flex_none().rounded(4).bg(t.done)))
       .when(Boolean(position), el => el.child(div().flex_none().px(6).h(18).flex().items_center().rounded(3)
         .bg(t.ansi3).text_color(t.background).text_size(11).font_semibold().child(position)))
+      .when(Boolean(transfer) && (this.hovered || transferring || busy), el => el.child(div()
+        .id(`ph-t-${pane}`)
+        .p(3)
+        .rounded(4)
+        .text_color(transferring ? t.accent : t.dim)
+        .hover((s) => s.bg(t.hover).text_color(transferring ? t.accent : t.foreground))
+        .on_click((_e, cx) => {
+          cx.stop_propagation();
+          toggleTransfer(pane);
+        })
+        .child(busy
+          ? svg("mods/workspace-chrome/spinner.svg").size(14).spin(900)
+          : svg("mods/leonasdev-pane/transfer.svg").size(14))))
       .when(this.hovered, el => el
         .child(this.button(t, `ph-r-${pane}`, "split-right", "pane.split", { direction: "right", pane }))
         .child(this.button(t, `ph-d-${pane}`, "split-down", "pane.split", { direction: "down", pane }))

@@ -1,0 +1,20 @@
+{
+  "place": "none",
+  "title": "Remote transfer",
+  "overlay": {
+    "kind": "window",
+    "width": 1,
+    "height": 1,
+    "frame": "none"
+  },
+  "palette": [
+    {
+      "title": "Transfer files with this pane",
+      "command": "mod.open",
+      "args": {
+        "name": "remote-transfer"
+      },
+      "words": "remote upload download send copy file scp"
+    }
+  ]
+}
