@@ -298,6 +298,17 @@
                   }
                 }
               ]
+            },
+            {
+              "id": "transfer",
+              "type": "block",
+              "size": {
+                "px": 280
+              },
+              "hidden": true,
+              "content": {
+                "mod": "remote-transfer"
+              }
             }
           ]
         },

@@ -15,6 +15,7 @@ every machine. Only these files are mine; everything else here is Herdr's
 - `mods/leonasdev-titlebar/`
 - `mods/leonasdev-pane/`
 - `mods/copy-mode/`
+- `mods/remote-transfer/`
 
 Develop in place here, then commit with `git dotfiles`. Don't edit shipped
 layouts or mods; clone them first (`mod.clone` / `layout.clone`).
@@ -80,6 +81,9 @@ Herdr's shipped mod names. A new feature goes into its region's mod, or a new
     `focus_lone: false`; headers are `leonasdev-pane` (30px,
     `program_background`). `sheet-left-margin` stays at 0px: sheet-side's
     hide shows it by id;
+  - `transfer` (280px, hidden), the last child of `work-body`, right of the
+    sheet: the `remote-transfer` panel, shown and hidden by that mod and the
+    pane header (the sandbox's `sandbox.json` has it too);
   - the status bar (28px) uses `leonasdev-statusbar`, right under the sheet;
   - `terminal_padding` [6, 6] (horizontal, vertical).
   Settings > Look options: Pane gaps (main's, without its panel part; 4 / 8 /
@@ -215,6 +219,12 @@ Herdr's shipped mod names. A new feature goes into its region's mod, or a new
   background shows under it, with black or white text (as sheet-pane does).
   In copy mode it shows tmux's position, `[from_bottom/history]`, as a yellow
   chip at its right (shared `copy-mode`), with `(12 results)` after a search.
+  On another machine's terminals, hovering also shows a transfer button (⇅,
+  before split) that opens `remote-transfer` for that pane, or closes it when
+  it already shows that pane; while open for it the button stays in the accent,
+  and while the pane has transfers under way it is a spinner. It also shows the
+  panel again when the pane's tab comes back (see remote-transfer). Its
+  `toggleTransfer` and shared keys must stay the same as remote-transfer's.
 
 ## Mods
 
@@ -301,6 +311,53 @@ Herdr's shipped mod names. A new feature goes into its region's mod, or a new
   cell: that took over 30 s on 8,000 rows.
 - `herdr-app do copy-mode.<key>` presses a key (how it is tested; it doesn't
   go through Herdr's key handling, so try Escape by hand).
+
+### remote-transfer
+
+- My own, written 2026-12-04..07: a side panel (the layout's `transfer` block)
+  that moves files between this computer and a pane's folder on another
+  machine, through herdr-core (so over the same connection as the machine's
+  terminals, no scp). Named after its feature, not `leonasdev-<region>`: it is
+  a standalone mod that any layout with a `transfer` block can use.
+- Opened for a pane by the pane header's ⇅ (again on the same pane: closed) or
+  the palette's "Transfer files with this pane" (the focused pane; an
+  invisible 1×1 overlay copy toggles it and closes itself). Shared keys:
+  `remote-transfer.target` (the pane), `.open` (the pane it is open for; only
+  ⇅ and × clear it), `.opened` (changes on each open: Download goes back to the
+  pane's folder), `.tab` (upload / download), `.busy` (panes with transfers
+  waiting or under way). On another tab the panel hides itself; the pane's
+  header shows it again when its tab comes back. Transfers go on while hidden.
+- Two tabs. Upload: drop files on the dashed area or click it (system file
+  picker); they go into the pane's live folder at drop time. Download: a
+  folder view starting at the pane's folder (↑, ↻, filter, `.*` for dotfiles);
+  a click selects a row, a double-click opens a folder (the virtual list's
+  `on_item_click` has no click count, so the box's own mouse-down keeps it);
+  Download fetches the selected file into this computer's Downloads; a done
+  row's folder icon shows it in the file manager. Files only, no folders yet.
+- Never overwrites: on the other machine `foo-1.txt` (Linux, macOS) or
+  `foo (1).txt` (Windows); in Downloads `foo (1).txt` everywhere, as browsers.
+- herdr-core takes and gives at most 8 MB a call (`hc put`, `hc exec -i` and
+  `hc exec`'s output alike), so files move in 7 MiB pieces, one call each,
+  which also drives the progress bar. About 2 MB/s to a Linux machine over an
+  ssh tunnel; a Windows machine is slower (a PowerShell start per piece).
+- Three parts: `transfer.ps1` (this computer on Windows) and `transfer.sh`
+  (macOS, Linux) do the same actions (send, recv, folder, finish, discard,
+  reveal); `remote.js` builds what runs on the other machine for its system,
+  asked once with `uname -s` (none, MINGW or MSYS: Windows): GNU tools on
+  Linux, BSD-safe ones on macOS (`find -exec stat -f`), PowerShell
+  `-EncodedCommand` on Windows. Uploads stage in `~/.cache/remote-transfer/`
+  there; downloads in `Downloads/remote-transfer-<id>.part` here.
+- Tested: Windows here with Linux and Windows machines (a Windows machine was
+  this computer, added with `hc machine add --temp` on a second core session,
+  `HC_SESSION`); `transfer.sh` under Git Bash. Not tried yet: macOS and Linux
+  here, and a macOS machine (its listing is untested).
+- Gotchas found: Windows PowerShell's `ConvertFrom-Json` writes an array as
+  one object (don't wrap it in `@()`); PowerShell writes progress to a
+  redirected stderr as CLIXML (set `$ProgressPreference = 'SilentlyContinue'`);
+  a virtual list's rows can't have `on_click`; rows only draw in a box with a
+  definite height (an absolutely placed one).
+- `herdr-app do remote-transfer.upload` / `.download` switch the tab (a shown
+  panel only).
 
 ## Theme
 
