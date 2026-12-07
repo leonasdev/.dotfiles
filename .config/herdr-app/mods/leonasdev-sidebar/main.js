@@ -26,6 +26,15 @@ const TREE_STEP = 12;
 const UNFOLD = { duration: 180, easing: "ease-out" };
 // Shared: the sidebar's tab ids in the order it lists them.
 const TAB_ORDER = "sidebar.tabs";
+// Jump labels (tmux-prefix's Ctrl+A f): every tab, and every folded space, gets a
+// key that stays with it while it lives. Easiest keys first; a closed tab's key
+// goes to the next new one. Shown while shared "jump" is set; published as
+// shared "sidebar.labels" ({ key: { kind: "tab" | "space", id } }).
+const LABEL_KEYS = [..."asdfghjklqwertyuiopzxcvbnm"];
+const LABEL_POOL = [...LABEL_KEYS, ...LABEL_KEYS.map((k) => k.toUpperCase())];
+const LABELS = "sidebar.labels";
+// The pane focused before the current one, for tmux-prefix's Ctrl+A ; ({ pane, tab }).
+const PREVIOUS = "focus.previous";
 // Dragging to reorder (a space's tabs, a machine's spaces): a press becomes a
 // drag once the pointer has moved DRAG_START px. The dragged rows then follow the
 // pointer as a lifted card drawn over the list, while their place in the list
@@ -391,6 +400,9 @@ export default class Spaces extends View {
     // tab -> its panes, most recently focused first (the deck's order).
     try { this.focusOrder = JSON.parse(localStorage.getItem("tabs.focus-order") ?? "{}"); } catch { this.focusOrder = {}; }
     if (!this.focusOrder || typeof this.focusOrder !== "object" || Array.isArray(this.focusOrder)) this.focusOrder = {};
+    // tab or folded space -> its jump label.
+    try { this.labels = JSON.parse(localStorage.getItem("jump.labels") ?? "{}"); } catch { this.labels = {}; }
+    if (!this.labels || typeof this.labels !== "object" || Array.isArray(this.labels)) this.labels = {};
     // Spaces whose tabs are folded away.
     try { this.spaceFolded = new Set(JSON.parse(localStorage.getItem("spaces.folded") ?? "[]")); } catch { this.spaceFolded = new Set(); }
     this.refreshMachines(cx);
@@ -1147,6 +1159,7 @@ export default class Spaces extends View {
     const folded = this.spaceFolded.has(w.id);
     const hovered = !ghost && !this.drag && this.hoverSpace === w.id;
     const loud = w.status === "blocked" || w.status === "done" || w.status === "working";
+    const badge = folded && !ghost ? this.labelBadge(w.id, t) : null;
     return v_flex()
       .relative()
       .id(`${ghost ? "ghost-" : ""}space-${w.id}`)
@@ -1192,7 +1205,8 @@ export default class Spaces extends View {
             .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
             .on_click((_e, cx) => { cx.stop_propagation(); run("tab.new", { space: w.id }); })
             .child("+")))
-          .when(hovered, el => el.child(foldButton(`space-fold-${w.id}`, folded, t))),
+          .when(hovered, el => el.child(foldButton(`space-fold-${w.id}`, folded, t)))
+          .when(Boolean(badge), el => el.child(badge)),
       );
   }
 
@@ -1397,7 +1411,11 @@ export default class Spaces extends View {
   // `depth`: how much further in this space's rows sit (a worktree's: TREE_STEP).
   // `ghost`: drawn in the drag card (no handlers, not counted in the list's orders).
   tabRows(w, t, depth = 0, ghost = false) {
-    if (this.spaceFolded.has(w.id)) return [];
+    if (this.spaceFolded.has(w.id)) {
+      if (!ghost) this.targets.push(w.id);
+      return [];
+    }
+    if (!ghost) for (const tab of w.tabs ?? []) this.targets.push(tab.id);
     return (w.tabs ?? []).map((tab) => {
       if (ghost) return this.tabRow(w, tab, t, depth, true);
       for (const a of this.tabInfo.agentsByTab.get(tab.id) ?? []) this.order.push(a.address);
@@ -1444,6 +1462,7 @@ export default class Spaces extends View {
     const open = !ghost && many && this.expanded === tab.id;
     // The drag card's copy has ids of its own: its cards mustn't share motion with the list's.
     const key = ghost ? `ghost-${tab.id}` : tab.id;
+    const badge = ghost ? null : this.labelBadge(tab.id, t);
     const row = h_flex()
       .id(`tab-${key}`)
       .pl(TAB_INDENT + depth)
@@ -1484,13 +1503,14 @@ export default class Spaces extends View {
       // The time and, on hover, the × share one fixed slot, so the label keeps
       // its width when the pointer comes onto the row.
       .child(h_flex().w(26).flex_none().justify_end().items_center()
-        .when(hovered, (el) => el.child(div().id(`tab-close-${tab.id}`).flex_none().p(2).rounded(4).text_color(t.dim)
+        .when(Boolean(badge), (el) => el.child(badge))
+        .when(!badge && hovered, (el) => el.child(div().id(`tab-close-${tab.id}`).flex_none().p(2).rounded(4).text_color(t.dim)
           .hover((s) => s.bg(t.hover).text_color(t.foreground))
           .tooltip("Close tab")
           .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
           .on_click((_e, cx) => { cx.stop_propagation(); run("tab.close", { id: tab.id }); })
           .child(svg("mods/workspace-chrome/x.svg").size(12))))
-        .when(!hovered && Boolean(when) && layoutOptions().tab_time !== false, (el) => el.child(div().flex_none().text_size(11).text_color(t.dim).child(duration(info.now - when)))));
+        .when(!badge && !hovered && Boolean(when) && layoutOptions().tab_time !== false, (el) => el.child(div().flex_none().text_size(11).text_color(t.dim).child(duration(info.now - when)))));
     // Its helpers, under the tab and its open panes, outside their hover area;
     // they slide open and shut like the panes.
     const withHelpers = (el) => !helpers.length ? el : v_flex().id(`tab-block-${key}`).flex_none()
@@ -1541,6 +1561,64 @@ export default class Spaces extends View {
       .child(div().absolute().right(5).text_color(tone(t, w.status)).child(glyph(w.status))));
   }
 
+  // A tab's or folded space's jump label, given the first free key when it has none.
+  labelFor(id) {
+    if (this.labels[id]) return this.labels[id];
+    const used = new Set(Object.values(this.labels));
+    const key = LABEL_POOL.find((k) => !used.has(k));
+    if (!key) return null;
+    this.labels[id] = key;
+    this.labelsChanged = true;
+    return key;
+  }
+
+  // After the rows are drawn: labels go with tabs that are gone and spaces no
+  // longer folded (a machine not ready keeps its own: its tabs may come back),
+  // then the keys are published for tmux-prefix.
+  settleLabels() {
+    const tabs = new Set(spaces().flatMap((s) => (s.tabs ?? []).map((c) => c.id)));
+    const folded = new Set(this.targets.filter((id) => !tabs.has(id)));
+    const away = (id) => {
+      const m = id.includes("/") ? id.split("/")[0] : null;
+      return m && machines().find((k) => k.name === m)?.layout !== "ready";
+    };
+    for (const id of Object.keys(this.labels)) {
+      if (tabs.has(id) || folded.has(id) || away(id)) continue;
+      delete this.labels[id];
+      this.labelsChanged = true;
+    }
+    // New ones top to bottom, so a fresh list reads a s d f ... down the sidebar.
+    for (const id of this.targets) this.labelFor(id);
+    if (this.labelsChanged) {
+      this.labelsChanged = false;
+      localStorage.setItem("jump.labels", JSON.stringify(this.labels));
+    }
+    const out = {};
+    for (const [id, key] of Object.entries(this.labels)) {
+      if (tabs.has(id)) out[key] = { kind: "tab", id };
+      else if (folded.has(id)) out[key] = { kind: "space", id };
+    }
+    if (JSON.stringify(out) !== JSON.stringify(shared(LABELS) ?? {})) setShared(LABELS, out);
+  }
+
+  // A row's label while tmux-prefix's Ctrl+A f waits for a key: a keycap at the
+  // row's end (a tab's in its time slot), so the cards and names stay in view.
+  labelBadge(id, t) {
+    const key = shared("jump") ? this.labels[id] : null;
+    if (!key) return null;
+    return h_flex().flex_none().h(18).min_w(18).px(4).rounded(4).items_center().justify_center()
+      .bg(t.raised).border_1().border_b(2).border_color(t.input)
+      .text_color(t.foreground).text_size(11.5).font_semibold().child(key);
+  }
+
+  // Keeps the pane focused before this one (anywhere), for Ctrl+A ;.
+  trackFocus() {
+    const f = focused();
+    if (!f?.pane || f.pane === this.current?.pane) return;
+    if (this.current) setShared(PREVIOUS, this.current);
+    this.current = { pane: f.pane, tab: f.tab };
+  }
+
   // The sidebar's foot: the Settings button at its right, with Herdr's dot while an
   // app update waits (as the shipped sheet-side's foot has it); centred on the rail.
   foot(t) {
@@ -1571,7 +1649,10 @@ export default class Spaces extends View {
     this.tabInfo = this.tabData();
     this.order = [];
     this.tabOrder = [];
+    this.targets = [];
+    this.trackFocus();
     const list = this.grouped(t, collapsed);
+    if (!collapsed) this.settleLabels();
     // agent.next / agent.prev / agent.select follow the tree, top to bottom.
     if (!collapsed) setAgentOrder(this.order);
     // The tabs as listed, top to bottom (folded ones left out), for keys that walk

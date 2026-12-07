@@ -173,6 +173,22 @@ Herdr's shipped mod names. A new feature goes into its region's mod, or a new
     and its neighbour goes the other way. Presses during the slide add up;
     one `tab.move` is run when they stop. Where its rows aren't drawn (rail,
     folded space or machine) the move is just made.
+  - Jump labels for tmux-prefix's `C-a f`: every tab, and every folded space,
+    gets a key that stays with it while it lives (`localStorage`
+    `jump.labels`): easiest first (`a s d f g h j k l`, then `q w e r ...`,
+    `z x c ...`, then the same in capitals); a closed tab's key goes to the
+    next new tab, and a folded space loses its key when unfolded. A machine
+    that isn't ready keeps its tabs' keys. Published as shared
+    `sidebar.labels` (`{ key: { kind: "tab" | "space", id } }`), tabs in
+    folded spaces included, so a remembered key works unseen. While shared
+    `jump` is set, each key shows as a keycap (`raised`, `input` border, 2px
+    at the bottom) at the row's end, in place of the tab's time (a folded
+    space's after its count): it never covers the cards. Nothing else changes
+    (I tried fading the rest, as easymotion does, and didn't keep it). Not on
+    the rail.
+  - Keeps the pane focused before the current one, anywhere, as shared
+    `focus.previous` (`{ pane, tab }`), for tmux-prefix's `C-a ;`. It starts
+    empty after a restart.
   - The list's scroll area has an id (`sidebar-list`): without one its
     scrollbar can't be dragged. Herdr reports its size now and then without a
     change: only a real change brings the active space back into view, or a
@@ -188,7 +204,11 @@ Herdr's shipped mod names. A new feature goes into its region's mod, or a new
   at the start of the status bar while the shown tab is zoomed, like tmux's
   Z flag. Click it to unzoom. While copy mode runs, a yellow `COPY` chip
   (`ansi3` on `background`) comes before it. Then the branch and the agent
-  count; no machine (the titlebar has it) and no palette hint.
+  count; no machine (the titlebar has it) and no palette hint. After the
+  count, where tmux-prefix's `C-a Space` goes next: `next ● space › name`
+  with `+N` for the rest of the queue, in the agent's status colour (click to
+  go). Hidden when no agent needs me or the only one is the shown one. Its
+  `attentionQueue` must stay the same as tmux-prefix's.
 - `mods/leonasdev-pane/` (clone of `pane`): the pane header: icon, name, folder
   and its git branch (`~` for home, remote machines included), status. No line
   under it. With the layout's `program_background`, a full-screen program's
@@ -219,6 +239,21 @@ Herdr's shipped mod names. A new feature goes into its region's mod, or a new
 - `C-Up` / `C-Down` (repeatable) move the shown tab up / down in its space:
   through `leonasdev-sidebar.tab-up` / `tab-down` when that sidebar shows (it
   animates the move), else a plain `tab.move`.
+- Jumps that don't walk past other agents (walking with `C-j` / `C-k` turns
+  every finished agent on the way idle):
+  - `Space` (repeatable) goes to the next agent that needs me: blocked first,
+    then done, each oldest first (`since`); from one in the queue, to the one
+    after it (wrapping). A done agent leaves the queue once looked at, so
+    pressing on works through it. `agent.focus` does the going.
+  - `f` shows `leonasdev-sidebar`'s jump labels (sets shared `jump`; `close()`
+    clears it however the popup goes) and the next key picks one
+    (`tab.select`, or `space.select` for a folded space).
+  - `;` goes back to the pane focused before (shared `focus.previous` from
+    `leonasdev-sidebar`), across tabs and spaces, like tmux's last-pane.
+- `herdr-app do tmux-prefix.<key>` presses a key in an open prefix
+  (`mod.open:tmux-prefix` first; `tmux-prefix.f` then `tmux-prefix.a`), as
+  copy-mode's commands do: how it is tested. `send-prefix` is the `ctrl-a`
+  binding in `mod:tmux-prefix`.
 - `C-a C-a`, and keys typed in a repeat window, go to the program with
   `terminal.send_key` (keys.json syntax: `ctrl-a`, `shift-x`, `\`), not
   `hc keys`, which takes over a second to start here.

@@ -1,6 +1,6 @@
 import { View, div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { closeOverlay, focused, layout, nextCommand, openOverlay, panes, props, run, shared, spaces, theme } from "herdr";
+import { agents, closeOverlay, focused, layout, nextCommand, openOverlay, panes, props, run, setShared, shared, spaces, theme } from "herdr";
 
 // Ctrl+A, then a key. Nothing is drawn: the overlay is an invisible 1×1 popup
 // (mod.json: frame "none") that only exists to catch the next key.
@@ -10,6 +10,8 @@ import { closeOverlay, focused, layout, nextCommand, openOverlay, panes, props, 
 // function that does the work itself. Only repeatable
 // actions start a timer: the first key after Ctrl+A can take as long as you like.
 const REPEAT_MS = 500;
+// Set while Ctrl+A f waits for a label (read by leonasdev-sidebar).
+const JUMP = "jump";
 const BINDINGS = [
   ["c", "New tab", () => newTab()],
   // args can be a function, evaluated at the key press: on the focused space's machine.
@@ -29,6 +31,10 @@ const BINDINGS = [
   // The shown tab one place up / down in its space (no wrapping).
   ["ctrl-up", "Move tab up", () => moveTab(-1), {}, true],
   ["ctrl-down", "Move tab down", () => moveTab(1), {}, true],
+  // Jumps that don't walk past other agents (so a finished one keeps its dot).
+  ["space", "Next agent that needs you", () => nextAttention(), {}, true],
+  ["f", "Jump to a sidebar label", "jump"],
+  [";", "Last pane", () => lastPane()],
   ["m", "Zoom pane", "pane.zoom"],
   ["enter", "Copy mode", "mod.open", { name: "copy-mode" }],
   ["?", "List key bindings", () => openList()],
@@ -48,6 +54,33 @@ function sidebarTab(step) {
   const at = order.indexOf(focused()?.tab);
   if (at < 0) return order[0];
   return order[(at + step + order.length) % order.length];
+}
+
+// Agents that need you, in the order Ctrl+A Space visits them: blocked first
+// (it waits on you), then done, each oldest first. Keep in step with
+// attentionQueue in leonasdev-statusbar, which previews the next one.
+const NEEDS = { blocked: 0, done: 1 };
+function attentionQueue() {
+  return agents().filter((a) => a.status in NEEDS)
+    .sort((a, b) => NEEDS[a.status] - NEEDS[b.status] || (a.since ?? Infinity) - (b.since ?? Infinity));
+}
+
+// The one after the shown agent in the queue (wrapping), else the first. Looking
+// at a done agent makes it idle, so it leaves the queue: pressing again moves on.
+function nextAttention() {
+  const queue = attentionQueue();
+  if (!queue.length) return;
+  const at = queue.findIndex((a) => a.address === focused()?.terminal);
+  run("agent.focus", { terminal: queue[(at + 1) % queue.length].address });
+}
+
+// Like tmux's last-pane, across tabs and spaces: leonasdev-sidebar keeps the pane
+// focused before this one (shared "focus.previous").
+function lastPane() {
+  const prev = shared("focus.previous");
+  if (!prev || !panes().some((p) => p.pane === prev.pane)) return;
+  run("tab.select", { id: prev.tab });
+  run("pane.focus", { pane: prev.pane });
 }
 
 // Like tmux's select-pane: moving to another pane ends the zoom. Move first:
@@ -135,17 +168,44 @@ export default class TmuxPrefix extends View {
     if (this.list) return;
     this.repeat = false;
     this.generation = 0;
+    this.jumping = false;
+    // Labels left over from a copy that went without closing.
+    if (shared(JUMP)) setShared(JUMP, null);
     // The mod-specific key binding beats the global opener while we're open.
+    // Any other tmux-prefix.<key> presses that key, as typing it would
+    // (`herdr-app do tmux-prefix.f`, then `tmux-prefix.a`): how it is tested.
     cx.spawn(async (cx) => {
       for (;;) {
-        await nextCommand();
-        this.prefix(cx);
+        const command = String(await nextCommand()).replace(/^tmux-prefix\./, "");
+        if (command === "send-prefix") this.prefix(cx);
+        else this.press(command, cx);
       }
     });
   }
 
   dismiss() {
     closeOverlay(props().overlay);
+  }
+
+  // Closed any way (a key, Escape, a click elsewhere): the sidebar's labels go.
+  close() {
+    if (this.jumping) setShared(JUMP, null);
+  }
+
+  // Ctrl+A f: leonasdev-sidebar shows a label on every tab (and folded space)
+  // while shared "jump" is set; the next key picks one. Labels stay with their
+  // tab, so the ones you use often become muscle memory.
+  startJump() {
+    this.jumping = true;
+    setShared(JUMP, true);
+  }
+
+  jump(key) {
+    const target = (shared("sidebar.labels") ?? {})[key];
+    this.dismiss();
+    if (!target) return;
+    if (target.kind === "tab") run("tab.select", { id: target.id });
+    else if (target.kind === "space") run("space.select", { id: target.id });
   }
 
   // Types a key into the focused terminal (keys.json syntax), as typing it
@@ -169,6 +229,7 @@ export default class TmuxPrefix extends View {
     const now = Date.now();
     if (now - (this.lastPrefix ?? 0) < 50) return;
     this.lastPrefix = now;
+    if (this.jumping) return this.dismiss();
     if (this.repeat) {
       this.repeat = false;
       this.generation++; // cancels the pending repeat timeout
@@ -182,6 +243,7 @@ export default class TmuxPrefix extends View {
     if (this.list) return this.dismiss();
     const m = e.modifiers;
     if (e.key === "escape") return this.dismiss();
+    if (this.jumping) return this.jump(typeof e.key_char === "string" ? e.key_char : "");
     if (m.control && e.key === "a") return this.prefix(cx);
     const plain = !m.control && !m.alt && !m.platform;
     // Ctrl+letter bindings are written "ctrl-j" in BINDINGS.
@@ -189,14 +251,23 @@ export default class TmuxPrefix extends View {
     // Printable keys match by the character they type ("%", "J"); others (enter,
     // tab, arrows) by their name, even if they report a control character.
     const printable = typeof e.key_char === "string" && e.key_char >= " ";
-    const key = plain ? (printable ? e.key_char : (m.shift && e.key.length === 1 ? e.key.toUpperCase() : e.key)) : ctrl ? `ctrl-${e.key.toLowerCase()}` : e.key;
-    const binding = (plain || ctrl) && BINDINGS.find((b) => b[0] === key);
-    if (!binding) {
+    let key = plain ? (printable ? e.key_char : (m.shift && e.key.length === 1 ? e.key.toUpperCase() : e.key)) : ctrl ? `ctrl-${e.key.toLowerCase()}` : e.key;
+    if (key === " ") key = "space";
+    if (!(plain || ctrl) || !BINDINGS.some((b) => b[0] === key)) {
       const forwarded = this.repeat && plain && forwardKey(e, key);
       if (forwarded) return this.send(forwarded);
       return this.dismiss();
     }
+    this.press(key, cx);
+  }
+
+  // A key (as BINDINGS writes it) pressed after the prefix.
+  press(key, cx) {
+    if (this.jumping) return this.jump(key);
+    const binding = BINDINGS.find((b) => b[0] === key);
+    if (!binding) return this.dismiss();
     const [, , command, args = {}, repeatable = false] = binding;
+    if (command === "jump") return this.startJump();
     if (!repeatable) this.dismiss();
     if (typeof command === "function") command();
     else run(command, typeof args === "function" ? args() : args);
