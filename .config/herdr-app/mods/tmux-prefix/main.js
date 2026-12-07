@@ -19,12 +19,24 @@ const BINDINGS = [
   ["'", "Split right", "pane.split", { direction: "right" }],
   ['"', "Split down", "pane.split", { direction: "down" }],
   ["x", "Close pane", "pane.close"],
+  // tmux's kill-window. Herdr asks first only when it is the space's last tab.
+  ["&", "Close tab", "tab.close"],
   ["n", "Next tab", "tab.next"],
   ["p", "Previous tab", "tab.prev"],
   ["h", "Focus left", () => goPane("left")],
   ["j", "Focus down", () => goPane("down")],
   ["k", "Focus up", () => goPane("up")],
   ["l", "Focus right", () => goPane("right")],
+  // Like tmux's resize-pane -L/-D/-U/-R: the nearest border moves 40px that way.
+  ["H", "Resize left", "pane.resize", { direction: "left" }, true],
+  ["J", "Resize down", "pane.resize", { direction: "down" }, true],
+  ["K", "Resize up", "pane.resize", { direction: "up" }, true],
+  ["L", "Resize right", "pane.resize", { direction: "right" }, true],
+  // The focused pane trades places with its neighbour that way (focus goes with it).
+  ["left", "Swap pane left", "pane.swap", { direction: "left" }, true],
+  ["down", "Swap pane down", "pane.swap", { direction: "down" }, true],
+  ["up", "Swap pane up", "pane.swap", { direction: "up" }, true],
+  ["right", "Swap pane right", "pane.swap", { direction: "right" }, true],
   // Down / up the sidebar's tabs, across spaces and machines.
   ["ctrl-j", "Next tab in the sidebar", "tab.select", () => ({ id: sidebarTab(1) }), true],
   ["ctrl-k", "Previous tab in the sidebar", "tab.select", () => ({ id: sidebarTab(-1) }), true],
