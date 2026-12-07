@@ -231,7 +231,13 @@ Herdr's shipped mod names. A new feature goes into its region's mod, or a new
 - `ctrl-j` / `ctrl-k` walk the sidebar's tabs top to bottom across spaces and
   machines (shared `sidebar.tabs` from `leonasdev-sidebar`), wrapping around.
 - `h` / `j` / `k` / `l` end a zoom before moving, like tmux's select-pane
-  (`goPane` in `main.js`); `m` zooms.
+  (`goPane` in `main.js`); `m` zooms. `H` / `J` / `K` / `L` (repeatable)
+  resize, like tmux's resize-pane: `pane.resize` moves the nearest border
+  40px that way. The arrow keys (repeatable) swap the focused pane with its
+  neighbour that way (`pane.swap`; focus goes with it). They replaced
+  keys.json's `alt-shift-h/j/k/l`.
+- `&` closes the tab, like tmux's kill-window (Herdr asks only for a space's
+  last tab). It replaced keys.json's `ctrl-shift-w`, too easy to hit.
 - `Enter` opens copy mode (`mod.open` copy-mode).
 - `c` makes the new tab last in its space, like tmux's new-window (`newTab`:
   `tab.new`, then `tab.move` with no id, which moves the new, shown tab).
