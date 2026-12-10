@@ -9,6 +9,8 @@ import { agents, closeOverlay, focused, layout, nextCommand, openOverlay, panes,
 // Each binding is [key, label, command, args, repeatable]; command can also be a
 // function that does the work itself. Only repeatable
 // actions start a timer: the first key after Ctrl+A can take as long as you like.
+// Like tmux, only repeatable bindings act inside that window: any other key ends
+// it and goes to the program, so typing right after Ctrl+A C-j isn't a binding.
 const REPEAT_MS = 500;
 // Set while Ctrl+A f waits for a label (read by leonasdev-sidebar).
 const JUMP = "jump";
@@ -163,10 +165,11 @@ function openList() {
   openOverlay({ mod: "tmux-prefix", props: { list: true }, kind: "dialog", width: 380, height: listRows().length * 22 + 56 });
 }
 
-// A key typed in a repeat window, in keys.json syntax for terminal.send_key.
-function forwardKey(e, key) {
-  if (["enter", "tab", "backspace", "left", "right", "up", "down", "space"].includes(e.key)) return e.key;
-  if (key === " ") return "space";
+// A key typed in a repeat window (as BINDINGS writes it), in keys.json syntax
+// for terminal.send_key; null for one it can't send.
+function forwardKey(key) {
+  if (["enter", "tab", "backspace", "left", "right", "up", "down", "space"].includes(key)) return key;
+  if (/^ctrl-[a-z]$/.test(key)) return key;
   if (/^[A-Z]$/.test(key)) return `shift-${key.toLowerCase()}`;
   if (key.length === 1 && "abcdefghijklmnopqrstuvwxyz0123456789`\\[],=-.';/".includes(key)) return key;
   return null;
@@ -265,11 +268,7 @@ export default class TmuxPrefix extends View {
     const printable = typeof e.key_char === "string" && e.key_char >= " ";
     let key = plain ? (printable ? e.key_char : (m.shift && e.key.length === 1 ? e.key.toUpperCase() : e.key)) : ctrl ? `ctrl-${e.key.toLowerCase()}` : e.key;
     if (key === " ") key = "space";
-    if (!(plain || ctrl) || !BINDINGS.some((b) => b[0] === key)) {
-      const forwarded = this.repeat && plain && forwardKey(e, key);
-      if (forwarded) return this.send(forwarded);
-      return this.dismiss();
-    }
+    if (!(plain || ctrl)) return this.dismiss();
     this.press(key, cx);
   }
 
@@ -277,8 +276,14 @@ export default class TmuxPrefix extends View {
   press(key, cx) {
     if (this.jumping) return this.jump(key);
     const binding = BINDINGS.find((b) => b[0] === key);
+    const [, , command, args = {}, repeatable = false] = binding ?? [];
+    // In a repeat window a key that isn't a repeatable binding ends it and is
+    // typed into the program (Ctrl+A C-j, then "nvim": the n is not Next tab).
+    if (this.repeat && !repeatable) {
+      const forwarded = forwardKey(key);
+      return forwarded ? this.send(forwarded) : this.dismiss();
+    }
     if (!binding) return this.dismiss();
-    const [, , command, args = {}, repeatable = false] = binding;
     if (command === "jump") return this.startJump();
     if (!repeatable) this.dismiss();
     if (typeof command === "function") command();
