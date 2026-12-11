@@ -45,6 +45,10 @@ const BINDINGS = [
   // The shown tab one place up / down in its space (no wrapping).
   ["ctrl-up", "Move tab up", () => moveTab(-1), {}, true],
   ["ctrl-down", "Move tab down", () => moveTab(1), {}, true],
+  // Half a page down / up the sidebar's list, like vi's C-d / C-u: to look
+  // further down it, or to bring jump labels (C-a f) into view (they work there too).
+  ["ctrl-d", "Scroll sidebar down", () => scrollSidebar(1), {}, true],
+  ["ctrl-u", "Scroll sidebar up", () => scrollSidebar(-1), {}, true],
   // Jumps that don't walk past other agents (so a finished one keeps its dot).
   ["space", "Next agent that needs you", () => nextAttention(), {}, true],
   ["f", "Jump to a sidebar label", "jump"],
@@ -131,6 +135,14 @@ function moveTab(step) {
   if (from >= 0 && to !== from) run("tab.move", { id, index: to + 1 });
 }
 
+// leonasdev-sidebar scrolls its own list; other layouts have none to scroll.
+function scrollSidebar(dir) {
+  if (shows(layout(), "leonasdev-sidebar")) run(`leonasdev-sidebar.scroll-${dir < 0 ? "up" : "down"}`);
+}
+
+// Keys that scroll the sidebar while a jump waits for its label.
+const JUMP_SCROLL = { "ctrl-d": 1, "ctrl-u": -1 };
+
 // Whether a block in the layout shows `mod` (no hidden node on the way).
 function shows(node, mod) {
   if (!node || node.hidden) return false;
@@ -209,7 +221,8 @@ export default class TmuxPrefix extends View {
 
   // Ctrl+A f: leonasdev-sidebar shows a label on every tab (and folded space)
   // while shared "jump" is set; the next key picks one. Labels stay with their
-  // tab, so the ones you use often become muscle memory.
+  // tab, so the ones you use often become muscle memory. C-d / C-u scroll the
+  // sidebar meanwhile, to bring labels further down into view.
   startJump() {
     this.jumping = true;
     setShared(JUMP, true);
@@ -258,8 +271,12 @@ export default class TmuxPrefix extends View {
     if (this.list) return this.dismiss();
     const m = e.modifiers;
     if (e.key === "escape") return this.dismiss();
-    if (this.jumping) return this.jump(typeof e.key_char === "string" ? e.key_char : "");
     if (m.control && e.key === "a") return this.prefix(cx);
+    if (this.jumping) {
+      const scroll = m.control && !m.alt && !m.platform && !m.shift && JUMP_SCROLL[`ctrl-${e.key.toLowerCase()}`];
+      if (scroll) return scrollSidebar(scroll);
+      return this.jump(typeof e.key_char === "string" ? e.key_char : "");
+    }
     const plain = !m.control && !m.alt && !m.platform;
     // Ctrl+letter bindings are written "ctrl-j" in BINDINGS.
     const ctrl = m.control && !m.alt && !m.platform && !m.shift;
@@ -274,7 +291,7 @@ export default class TmuxPrefix extends View {
 
   // A key (as BINDINGS writes it) pressed after the prefix.
   press(key, cx) {
-    if (this.jumping) return this.jump(key);
+    if (this.jumping) return JUMP_SCROLL[key] ? scrollSidebar(JUMP_SCROLL[key]) : this.jump(key);
     const binding = BINDINGS.find((b) => b[0] === key);
     const [, , command, args = {}, repeatable = false] = binding ?? [];
     // In a repeat window a key that isn't a repeatable binding ends it and is

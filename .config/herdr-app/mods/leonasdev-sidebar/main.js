@@ -370,16 +370,19 @@ export default class Spaces extends View {
     this.cardKey = ++sidebarKeys;
     SIDEBARS.set(this.cardKey, this);
     this.card = cx.new(DragCardView, { key: this.cardKey });
-    // Commands from keys and other mods (tmux-prefix): tab-up, tab-down.
+    // Commands from keys and other mods (tmux-prefix): tab-up, tab-down, scroll-up, scroll-down.
     cx.spawn(async (cx) => {
       for (;;) {
         const command = String(await nextCommand()).replace(/^leonasdev-sidebar\./, "");
         if (command === "tab-up") this.keyMove(-1, cx);
         else if (command === "tab-down") this.keyMove(1, cx);
+        else if (command === "scroll-up") this.scrollPage(-1, cx);
+        else if (command === "scroll-down") this.scrollPage(1, cx);
       }
     });
     this.scroll = ScrollHandle.new(); // the list's position: the active space is brought into view through it
-    this.activeAt = -1; // the active space's place among the list's children (headers and rows), -1 when not drawn
+    this.revealedAt = -1;
+    this.activeAt = -1; // the active tab's (else space's) place among the list's children (headers and rows), -1 when not drawn
     this.machines = [];
     try {
       this.reconnecting = JSON.parse(localStorage.getItem("machines.reconnecting") ?? "{}");
@@ -1016,18 +1019,48 @@ export default class Spaces extends View {
     const draw = (r) => (collapsed ? [this.compact(r, t)]
       : [this.makeRoom(this.row(r, t), "space", unit[r.w.id], r.tree ? rowHeight() : null),
         ...this.tabRows(r.w, t, r.tree ? TREE_STEP : 0).map((el, i) => this.makeRoom(el, "space", unit[r.w.id], this.tabHeight(r.w.tabs[i])))]);
+    // Each child's height, for scrolling the list a page at a time (scrollPage):
+    // the list scrolls by its children, and nothing reports where they are.
+    this.sizes = new Map();
+    const sized = (el, h) => { this.sizes.set(el, h); return el; };
     // Rows drawn, and where the active space's row lands among them.
     const flat = (rs) => {
       const items = [];
-      let at = -1;
+      let at = -1, space = -1, above = 0, h = SPACE_ROW, first = false;
       for (const r of rs) {
-        if (r.w.active) at = items.length;
-        items.push(...draw(r));
+        const drawn = draw(r);
+        const tabs0 = r.w.tabs ?? [];
+        drawn.forEach((el, i) => sized(el, i === 0 ? (collapsed ? 26 : SPACE_ROW)
+          : drawn.length === 1 + tabs0.length ? this.listedHeight(tabs0[i - 1]) : TAB_ROW));
+        if (r.w.active) {
+          // The shown tab's row (one row per tab after the space's own), so walking
+          // the tabs keeps the focused one in view; the space's row when its tabs
+          // aren't drawn (folded, the rail). `above` is how far the space's row
+          // starts above it, `h` its height: whether both fit in the list.
+          const tabs = r.w.tabs ?? [];
+          const tab = tabs.findIndex(c => c.active);
+          space = items.length;
+          first = items.length === 0;
+          if (tab >= 0 && drawn.length === 1 + tabs.length) {
+            at = space + 1 + tab;
+            above = SPACE_ROW + tabs.slice(0, tab).reduce((n, c) => n + this.tabHeight(c), 0);
+            h = this.tabHeight(tabs[tab]);
+          } else at = space;
+        }
+        items.push(...drawn);
       }
-      return { items, at };
+      return { items, at, space, above, h, first };
     };
-    // Where the active space's row lands among the children this returns: the list scrolls by its direct
-    // children, and machine headers, login notes and loading rows count too.
+    // The row that heads the active one: its machine's when it is that machine's
+    // first space, else its space's. Revealed first when the list scrolls up to
+    // the active row (see reveal()).
+    this.context = null;
+    const headed = (d, offset) => {
+      if (d.at < 0 || collapsed) return;
+      this.context = { at: offset + d.space, above: d.above, h: d.h };
+    };
+    // Where the active tab's row (else its space's) lands among the children this returns: the list
+    // scrolls by its direct children, and machine headers, login notes and loading rows count too.
     this.activeAt = -1;
     let before = 0;
     const remote = [...new Set([...rows.map(r => r.w.machine).filter(Boolean), ...this.machines.map(m => m.name), ...Object.keys(this.reconnecting)])].sort();
@@ -1038,10 +1071,11 @@ export default class Spaces extends View {
     };
     const loadingRow = m => h_flex().id(`machine-loading-${m ?? "local"}`).h(28).flex_none().px(collapsed ? 0 : 8).items_center().when(collapsed, el => el.justify_center()).text_size(12).text_color(t.dim).child(collapsed ? "…" : "Loading…");
     if (!remote.length) {
-      if (loading(null) && !rows.length) return [loadingRow(null)];
-      const { items, at } = flat(rows);
-      this.activeAt = at;
-      return items;
+      if (loading(null) && !rows.length) return [sized(loadingRow(null), 28)];
+      const drawn = flat(rows);
+      this.activeAt = drawn.at;
+      headed(drawn, 0);
+      return drawn.items;
     }
     const machineNames = [null, ...remote];
     return machineNames.flatMap((m, mi) => {
@@ -1102,8 +1136,8 @@ export default class Spaces extends View {
             .child(svg("mods/workspace-chrome/plus.svg").size(10))))
         .when(!collapsed, el => el.child(svg("mods/workspace-chrome/plus.svg").size(12)).child("New space there"));
       // Room above each machine but the first (its own row carries the line).
-      const rule = !collapsed && mi > 0 ? [div().id(`machine-gap-${m ?? "local"}`).h(10).flex_none()] : [];
-      if (!collapsed && rebuilt) { before += rule.length + 1; return [...rule, head]; }
+      const rule = !collapsed && mi > 0 ? [sized(div().id(`machine-gap-${m ?? "local"}`).h(10).flex_none(), 10)] : [];
+      if (!collapsed && rebuilt) { before += rule.length + 1; return [...rule, sized(head, 26)]; }
       const cell = collapsed ? railCell : (el) => el;
       const guidance = !collapsed && login ? [v_flex().px(8).pb(6).gap(3).flex_none()
         .child(div().text_size(11).text_color(t.blocked).child("needs a login: run"))
@@ -1114,9 +1148,20 @@ export default class Spaces extends View {
             .on_click((_e, cx) => { cx.stop_propagation(); cx.write_to_clipboard(login); this.copiedLogin = login; cx.notify(); })
             .child(this.copiedLogin === login ? "Copied" : "Copy")))] : [];
       const drawn = flat(mine);
-      const items = [...rule, cell(head), ...guidance, ...(folded ? [] : mine.length ? drawn.items : [loading(m) ? loadingRow(m) : cell(empty)])];
+      // The rail's heading has 4px above it; the login note is about two lines.
+      const items = [...rule, sized(cell(head), collapsed ? 30 : 26), ...guidance.map(g => sized(g, 41)),
+        ...(folded ? [] : mine.length ? drawn.items : [sized(loading(m) ? loadingRow(m) : cell(empty), 28)])];
       const first = folded ? -1 : drawn.at;
-      if (first >= 0) this.activeAt = before + rule.length + 1 + guidance.length + first;
+      if (first >= 0) {
+        const offset = before + rule.length + 1 + guidance.length;
+        this.activeAt = offset + first;
+        headed(drawn, offset);
+        // The machine's first space: its heading goes with it (not past a login note).
+        if (drawn.first && !guidance.length && this.context) {
+          this.context.at = before + rule.length;
+          this.context.above += 26;
+        }
+      }
       before += items.length;
       return items;
     });
@@ -1630,7 +1675,77 @@ export default class Spaces extends View {
     return h_flex().size_full().px(8).items_center().justify_end().when(narrow(), el => el.px(0).justify_center()).child(settings);
   }
 
-  render() {
+  // A tab's height as listed now: tabHeight() and, while its panes are open
+  // under it (hover), their rows.
+  listedHeight(tab) {
+    const panes = this.tabInfo?.byTab.get(tab.id)?.length ?? 0;
+    return this.tabHeight(tab) + (this.expanded === tab.id && panes > 1 ? (panes - 1) * PANE_ROW : 0);
+  }
+
+  // Scrolls the list about half a page down (dir 1) or up (-1), like vi's
+  // C-d / C-u, for tmux-prefix's C-a C-d / C-u. The handle can only bring a
+  // child into view, with the least movement: going down, the child whose
+  // bottom is about half a page below the list's bottom is brought up to it;
+  // going up, the one whose top is about half a page above the top comes down
+  // to it. Where the children are comes from their heights (this.heights). If
+  // the list didn't move (a height off), the next child along is tried.
+  scrollPage(dir, cx) {
+    if (this.drag) return;
+    const hs = this.heights ?? [];
+    const v = this.scroll.viewport_size().height;
+    const y = this.scroll.offset().y;
+    if (!v || !hs.length) return;
+    let top = 0;
+    const tops = hs.map(h => (top += h) - h);
+    const ids = hs.map((_, i) => i);
+    let k;
+    if (dir > 0) {
+      // Children that end below the list: the last within half a page, else the first.
+      const below = ids.filter(i => tops[i] + hs[i] > y + v + 1);
+      k = below.filter(i => tops[i] + hs[i] <= y + v * 1.5).at(-1) ?? below[0];
+    } else {
+      // Children that start above the list: the first within half a page, else the last.
+      const above = ids.filter(i => tops[i] < y - 1);
+      k = above.find(i => tops[i] >= y - v / 2) ?? above.at(-1);
+    }
+    if (k == null) return;
+    this.scrollTo(k, dir, y, 0, cx);
+  }
+
+  scrollTo(k, dir, from, tries, cx) {
+    this.scroll.scroll_to_item(k);
+    cx.notify();
+    cx.timer.after(50, (cx) => {
+      if (!cx || this.scroll.offset().y !== from || tries >= 3) return;
+      const next = k + dir;
+      if (next < 0 || next >= (this.heights?.length ?? 0)) return;
+      this.scrollTo(next, dir, from, tries + 1, cx);
+    });
+  }
+
+  // Scrolls the active row into view. Going up (wrapping round from the bottom
+  // included), its heading (machine, space) is revealed first when they fit
+  // together, so the row doesn't land at the very top with nothing to say where
+  // it is; then the row itself, which stays put if already in view. Going down
+  // the row lands at the bottom, with its heading above it. One scroll request
+  // runs per frame, hence the second one a moment later.
+  reveal(up, cx) {
+    const c = this.context;
+    const fits = c && c.at !== this.activeAt && c.above + c.h <= this.scroll.viewport_size().height;
+    if (!up || !fits) {
+      this.scroll.scroll_to_item(this.activeAt);
+      return;
+    }
+    this.scroll.scroll_to_item(c.at);
+    const at = this.activeAt;
+    cx.timer.after(50, (cx) => {
+      if (!cx || this.activeAt !== at) return;
+      this.scroll.scroll_to_item(at);
+      cx.notify();
+    });
+  }
+
+  render(cx) {
     if (this.part === "foot") return this.foot(theme());
     const t = theme();
     const collapsed = narrow();
@@ -1652,18 +1767,21 @@ export default class Spaces extends View {
     this.targets = [];
     this.trackFocus();
     const list = this.grouped(t, collapsed);
+    this.heights = list.map(el => this.sizes.get(el) ?? TAB_ROW);
     if (!collapsed) this.settleLabels();
     // agent.next / agent.prev / agent.select follow the tree, top to bottom.
     if (!collapsed) setAgentOrder(this.order);
     // The tabs as listed, top to bottom (folded ones left out), for keys that walk
     // the sidebar (tmux-prefix's ctrl-j / ctrl-k). Written only when it changes.
     if (!collapsed && JSON.stringify(this.tabOrder) !== JSON.stringify(shared(TAB_ORDER) ?? [])) setShared(TAB_ORDER, this.tabOrder);
-    // Bring the active space into view when it, or its place in the list, changes; a row already in view stays put.
-    const active = sp.find(p => p.active)?.id;
+    // Bring the active tab (else its space) into view when it, or its place in the list, changes; a row already in view stays put.
+    const shownSpace = sp.find(p => p.active);
+    const active = shownSpace?.tabs?.find(c => c.active)?.id ?? shownSpace?.id;
     if (active !== this.revealed || this.activeAt !== this.revealedAt) {
+      const up = this.revealedAt >= 0 && this.activeAt < this.revealedAt;
       this.revealed = active;
       this.revealedAt = this.activeAt;
-      if (this.activeAt >= 0) this.scroll.scroll_to_item(this.activeAt);
+      if (this.activeAt >= 0) this.reveal(up, cx);
     }
     return v_flex().id("sidebar-root").relative().size_full().min_h(0).bg(t.chrome).text_size(13)
       // A drag keeps following the pointer wherever it goes in the window.

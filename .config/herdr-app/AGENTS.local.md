@@ -190,13 +190,36 @@ Herdr's shipped mod names. A new feature goes into its region's mod, or a new
     space's after its count): it never covers the cards. Nothing else changes
     (I tried fading the rest, as easymotion does, and didn't keep it). Not on
     the rail.
+  - Commands `leonasdev-sidebar.scroll-down` / `scroll-up` (tmux-prefix's
+    `C-a C-d` / `C-u`) scroll the list about half a page. The scroll handle can
+    only bring a child into view (least movement), so `scrollPage` picks the
+    child whose bottom (top) is about half a page past the list's bottom (top)
+    from the children's heights, recorded as `grouped()` makes them
+    (`this.heights`: rows from the constants and `listedHeight()`, a login note
+    guessed at 41px). If the list didn't move 50 ms later (a height off), the
+    next child along is tried, up to 3 times. It jumps, on purpose: I tried
+    gliding it (rows moved back by `top`, then a native transition to 0) and
+    didn't keep it. A scroll request lands a frame or two after the draw that
+    makes it, and that frame doesn't wait for the script, so in captured frames
+    the list flashed (moved back without the scroll, or scrolled without being
+    moved back) whatever the timing trick, and the three list draws it needs
+    (25-50 ms each) held the start back by about 0.1 s. It would need a smooth
+    or pixel scroll from Herdr.
   - Keeps the pane focused before the current one, anywhere, as shared
     `focus.previous` (`{ pane, tab }`), for tmux-prefix's `C-a ;`. It starts
     empty after a restart.
   - The list's scroll area has an id (`sidebar-list`): without one its
-    scrollbar can't be dragged. Herdr reports its size now and then without a
-    change: only a real change brings the active space back into view, or a
-    list scrolled away from it bounces back.
+    scrollbar can't be dragged. The shown tab's row is kept in view (its
+    space's row when the space is folded, or on the rail): scrolled to when the
+    shown tab or its place in the list changes, so `C-a C-j` / `C-k` wrapping
+    round a long list lands on a visible row. Going up (wrapping from the
+    bottom to the top included), its heading comes along when both fit: the
+    machine's heading for a machine's first space, else the space's row
+    (`reveal()`: that row is scrolled to first, then the tab 50 ms later, as
+    one scroll request runs per frame). Going down, the tab lands at the
+    bottom with its heading above it anyway. Herdr reports its size now and
+    then without a change: only a real change brings that row back into view,
+    or a list scrolled away from it bounces back.
 - `mods/leonasdev-titlebar/` (new): a thin bar with "machine / space / tab"
   (the machine with its server / monitor icon) and the window buttons; its
   block is `window_drag`. It stands in for main's tab bar on the sidebar:
@@ -240,6 +263,10 @@ Herdr's shipped mod names. A new feature goes into its region's mod, or a new
   props `{list: true}`; rows come from `BINDINGS`); any key closes it.
 - `ctrl-j` / `ctrl-k` walk the sidebar's tabs top to bottom across spaces and
   machines (shared `sidebar.tabs` from `leonasdev-sidebar`), wrapping around.
+- `C-d` / `C-u` (repeatable) scroll the sidebar half a page down / up, like
+  vi's, through `leonasdev-sidebar.scroll-down` / `scroll-up` (nothing without
+  that sidebar). They work inside `f` too (labels are letters, so not j / k):
+  scroll to a label further down, then press it.
 - `h` / `j` / `k` / `l` end a zoom before moving, like tmux's select-pane
   (`goPane` in `main.js`); `m` zooms. `H` / `J` / `K` / `L` (repeatable)
   resize, like tmux's resize-pane: `pane.resize` moves the nearest border
