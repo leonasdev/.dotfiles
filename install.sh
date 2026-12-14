@@ -108,6 +108,11 @@ setup_repo() {
   git config --global alias.dotfiles-hide '!sh "$HOME/.config/dotfiles/apply-hidden.sh"'
   dotfiles config status.showUntrackedFiles no
   dotfiles config merge.autoStash true
+  # Commit as the personal identity in this repo only: on company machines the
+  # global identity is the work one.
+  dotfiles config user.name "Leon"
+  dotfiles config user.email "s8952889@gmail.com"
+  setup_signing
 
   # A bare clone has no remote-tracking branches; add them so plain
   # `git dotfiles pull` and `git dotfiles status` know about origin.
@@ -119,6 +124,25 @@ setup_repo() {
   # The index only exists after the first checkout.
   [ -f "$REPO_DIR/index" ] || checkout_with_backup
   git dotfiles-hide
+}
+
+# Sign commits in the dotfiles repo with this machine's SSH key, unless the
+# repo already names a signing key. The key must also be added to GitHub as a
+# signing key for the commits to show as Verified.
+setup_signing() {
+  local key
+  dotfiles config --local --get user.signingkey >/dev/null && return 0
+  for key in "$HOME/.ssh/id_ed25519.pub" "$HOME/.ssh/id_ecdsa.pub" "$HOME/.ssh/id_rsa.pub"; do
+    [ -f "$key" ] && break
+  done
+  if [ ! -f "$key" ]; then
+    warn "no SSH public key in ~/.ssh: commits in the dotfiles repo will not be signed"
+    return 0
+  fi
+  dotfiles config gpg.format ssh
+  dotfiles config user.signingkey "$key"
+  dotfiles config commit.gpgsign true
+  info "signing commits with $key; add it to GitHub as a signing key to see them as Verified"
 }
 
 # Check out the repo into $HOME, first moving aside any existing file that

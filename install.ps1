@@ -195,6 +195,29 @@
     git dotfiles config status.showUntrackedFiles no
     git dotfiles config core.autocrlf false
     git dotfiles config merge.autoStash true
+    # Commit as the personal identity in this repo only: on company machines
+    # the global identity is the work one.
+    git dotfiles config user.name 'Leon'
+    git dotfiles config user.email 's8952889@gmail.com'
+
+    # Sign commits with this machine's SSH key, unless the repo already names a
+    # signing key. The key must also be added to GitHub as a signing key for the
+    # commits to show as Verified.
+    $signingKey = git dotfiles config --local --get user.signingkey
+    if (-not $signingKey) {
+        $signingKey = 'id_ed25519.pub', 'id_ecdsa.pub', 'id_rsa.pub' |
+            ForEach-Object { Join-Path $HOME ".ssh\$_" } |
+            Where-Object { Test-Path -LiteralPath $_ } |
+            Select-Object -First 1
+        if ($signingKey) {
+            git dotfiles config gpg.format ssh
+            git dotfiles config user.signingkey $signingKey.Replace('\', '/')
+            git dotfiles config commit.gpgsign true
+            Info "signing commits with $signingKey; add it to GitHub as a signing key to see them as Verified"
+        } else {
+            Write-Warning 'No SSH public key in ~\.ssh: commits in the dotfiles repo will not be signed.'
+        }
+    }
 
     # A bare clone has no remote-tracking branches; add them so plain
     # `git dotfiles pull` and `git dotfiles status` know about origin.
