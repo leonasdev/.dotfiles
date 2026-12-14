@@ -30,9 +30,10 @@ Never create per-OS or per-machine branches; the old ones survive only as `archi
   - Windows runs a clean nvim for now: `~/.config/nvim` is hidden there via `~/.config/dotfiles/hidden`.
   - Rime config lives in `~/Library/Rime`: Squirrel (macOS) reads it natively, Weasel (Windows) through a junction from `%APPDATA%\Rime`. Put frontend-specific settings in `squirrel.custom.yaml` / `weasel.custom.yaml`.
 - **Machine setup steps** (packages, env vars, links) go in the installer, keeping them idempotent: `~/.config/dotfiles/install/` for Ubuntu (`ubuntu.sh`), macOS (`macos.sh`, `Brewfile`) and both (`common.sh`); `install.ps1` for Windows. `install.sh` itself only bootstraps the repo.
-- **Files only some machines should have** (e.g. a work-only skill): list them in `~/.config/dotfiles/hidden` with a custom tag such as `work`. A machine's tags are its OS plus the machine-local `git dotfiles config dotfiles.tags` (space-separated). Hiding a skill or config this way really disables it on other machines, unlike hiding a README.
+- **Files only some machines should have**: list them in `~/.config/dotfiles/hidden` with a custom tag (e.g. `work`). A machine's tags are its OS plus the machine-local `git dotfiles config dotfiles.tags` (space-separated). Hiding a skill or config this way really disables it on other machines, unlike hiding a README.
 - **Machine-local settings** (secrets, one-off tweaks) go in untracked local files that the tracked config loads if present, never in a branch.
 - **The repo is public.** Anything containing company-internal details (internal URLs, project keys, processes) must not be committed here, tag or not.
+- **Work-related skills live elsewhere**: the private `leonasdev/work-skills` repo, cloned at `~/.agents/work-skills` (plain git, not `git dotfiles`). Its `link.sh` / `link.ps1` symlink each skill into `~/.agents/skills` (Codex, OpenCode, Pi) and `~/.claude/skills` (Claude Code); those symlinks are untracked here. Add new work skills to that repo, then rerun the link script.
 
 ## Helper aliases
 
