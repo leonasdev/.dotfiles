@@ -32,7 +32,9 @@
 // a row, a double-click opens a folder, and the Download button fetches the
 // selected file into <Downloads>/remote-transfer-<id>.part here, then moves it to
 // a free name: foo.txt, foo (1).txt, foo (2).txt ... A finished row shows it in
-// the file manager.
+// the file manager. Starting a program is what takes the time here (PowerShell most
+// of all), so the helper does all of it in the one call that fetches the last piece:
+// a file under 7 MiB is a single call.
 //
 // Neither direction overwrites a file. Folders aren't supported yet.
 
@@ -139,7 +141,7 @@ function reason(text, fallback) {
 
 const windows = () => (window()?.platform ?? "windows") === "windows";
 
-// The helper on this computer. `o`: { path, machine, offset, part, name, argv, uri }.
+// The helper on this computer. `o`: { path, machine, offset, id, name, size, argv, uri }.
 function helper(action, o = {}) {
   const dir = `${appHome()}/mods/remote-transfer`;
   if (windows()) {
@@ -148,8 +150,9 @@ function helper(action, o = {}) {
     add("-Path", o.path);
     add("-Machine", o.machine);
     add("-Offset", o.offset);
-    add("-Part", o.part);
+    add("-Id", o.id);
     add("-Name", o.name);
+    add("-Size", o.size);
     if (o.argv) add("-Argv", base64(utf8(JSON.stringify(o.argv))));
     return exec("powershell", [
       "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
@@ -158,10 +161,8 @@ function helper(action, o = {}) {
   }
   const args = {
     send: () => [o.path, o.machine, String(o.offset), "--", ...o.argv],
-    recv: () => [o.machine, o.part, String(o.offset), "--", ...o.argv],
-    folder: () => [],
-    finish: () => [o.part, o.name],
-    discard: () => [o.part],
+    recv: () => [o.machine, o.id, o.name, String(o.offset), String(o.size ?? ""), "--", ...o.argv],
+    discard: () => [o.id],
     reveal: () => [o.path, o.uri ?? ""],
   }[action]();
   return exec("sh", [`${dir}/transfer.sh`, action, ...args], { timeout: 600000 });
@@ -187,7 +188,6 @@ export default class RemoteTransfer extends View {
     this.loads = 0;
     this.filter = "";
     this.hidden = false;
-    this.downloadsFolder = null;
     this.systems = new Map();
 
     // The palette's copy: act for the focused pane, then go.
@@ -387,42 +387,40 @@ export default class RemoteTransfer extends View {
     const on = item.machine;
     item.status = "moving";
     cx.notify();
-    let part = null;
     try {
       const cmd = commands(await this.system(on));
-      if (!this.downloadsFolder) {
-        const r = await helper("folder");
-        if (r.code || !r.stdout.trim()) throw new Error(reason(r.stderr, "couldn't find the Downloads folder"));
-        this.downloadsFolder = r.stdout.trim();
-      }
-      const stat = await there(on, cmd.size(item.remote));
-      if (stat.code) throw new Error(reason(stat.stderr, "couldn't read the file"));
-      const size = Number(stat.stdout.trim());
-      if (!(size >= 0)) throw new Error(`unexpected size: ${stat.stdout.trim()}`);
-      item.size = size;
-      part = `${this.downloadsFolder}${windows() ? "\\" : "/"}remote-transfer-${item.id}.part`;
-      let got = 0;
-      do {
-        const r = await helper("recv", { machine: on, part, offset: got, argv: cmd.read(item.remote, got / PIECE_BLOCK) });
+      // The helper moves the file into place itself once it has the last piece (one
+      // that isn't full), so a small file needs no other call. A file with more to
+      // come has its size asked, to show how far it is and to notice it changing.
+      let got = 0, size = null;
+      for (;;) {
+        const r = await helper("recv", {
+          machine: on, id: item.id, name: item.name, offset: got, size, argv: cmd.read(item.remote, got / PIECE_BLOCK),
+        });
         if (r.code) throw new Error(reason(r.stderr || r.stdout, `download failed (${r.code})`));
-        const now = Number(r.stdout.trim());
-        if (!(now >= got)) throw new Error(`unexpected answer: ${r.stdout.trim()}`);
-        if (now === got && now < size) throw new Error("the file changed while it was downloading");
-        got = now;
+        const [total, landed] = r.stdout.trim().split("\n");
+        if (!(Number(total) >= got)) throw new Error(`unexpected answer: ${r.stdout.trim()}`);
+        got = Number(total);
         item.done = got;
+        if (landed) {
+          item.size = got;
+          item.landed = landed;
+          break;
+        }
+        if (size === null) {
+          const stat = await there(on, cmd.size(item.remote));
+          if (stat.code) throw new Error(reason(stat.stderr, "couldn't read the file"));
+          size = Number(stat.stdout.trim());
+          if (!(size >= 0)) throw new Error(`unexpected size: ${stat.stdout.trim()}`);
+          item.size = size;
+        }
         cx.notify();
-      } while (got < size);
-      if (got !== size) throw new Error("the file changed while it was downloading");
-      item.status = "placing";
-      cx.notify();
-      const r = await helper("finish", { part, name: item.name });
-      if (r.code) throw new Error(reason(r.stderr, "couldn't save it in Downloads"));
-      item.landed = r.stdout.trim();
+      }
       item.status = "done";
     } catch (e) {
       item.status = "failed";
       item.error = String(e?.message ?? e);
-      if (part) helper("discard", { part }).catch(() => {});
+      helper("discard", { id: item.id }).catch(() => {});
     }
   }
 

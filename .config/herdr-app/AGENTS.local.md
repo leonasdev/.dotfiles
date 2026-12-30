@@ -368,15 +368,27 @@ Herdr's shipped mod names. A new feature goes into its region's mod, or a new
   which also drives the progress bar. About 2 MB/s to a Linux machine over an
   ssh tunnel; a Windows machine is slower (a PowerShell start per piece).
 - Three parts: `transfer.ps1` (this computer on Windows) and `transfer.sh`
-  (macOS, Linux) do the same actions (send, recv, folder, finish, discard,
-  reveal); `remote.js` builds what runs on the other machine for its system,
+  (macOS, Linux) do the same actions (send, recv, discard, reveal);
+  `remote.js` builds what runs on the other machine for its system,
   asked once with `uname -s` (none, MINGW or MSYS: Windows): GNU tools on
   Linux, BSD-safe ones on macOS (`find -exec stat -f`), PowerShell
   `-EncodedCommand` on Windows. Uploads stage in `~/.cache/remote-transfer/`
   there; downloads in `Downloads/remote-transfer-<id>.part` here.
+- Starting a program is the slow part on this Windows computer: about 0.3 s for
+  any (even `cmd /c exit`, with no CPU used; probably the antivirus's checks),
+  0.7 s for Windows PowerShell, 1.3 s for `pwsh`; and each `exec` from a mod
+  takes about 0.6 s, `{ on }` included. So keep the number of calls down.
+  `recv` does a whole small download in one: it finds Downloads (from the
+  registry; the shell's COM object takes 0.5 s), fetches the piece, and after
+  the last one (not full, or reaching `-Size`) moves the file into place. Only
+  a file that fills the first piece has its size asked, for the progress bar
+  and to notice it changing. A small download went from 3-4.5 s to 1.6 s
+  (2026-12-30). Uploads still take a call each to make the staging folder,
+  send and place.
 - Tested: Windows here with Linux and Windows machines (a Windows machine was
   this computer, added with `hc machine add --temp` on a second core session,
-  `HC_SESSION`); `transfer.sh` under Git Bash. Not tried yet: macOS and Linux
+  `HC_SESSION`); `transfer.sh` under Git Bash. The one-call download
+  (2026-12-30) only with a Linux machine. Not tried yet: macOS and Linux
   here, and a macOS machine (its listing is untested).
 - Gotchas found: Windows PowerShell's `ConvertFrom-Json` writes an array as
   one object (don't wrap it in `@()`); PowerShell writes progress to a
